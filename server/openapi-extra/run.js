@@ -3,7 +3,8 @@
  * (`server/routes/run.js`, mounted at `/api/run`). Spawns and supervises real
  * Claude Code subprocesses and interactive Codex app-server threads. It
  * streams structured envelopes over the dashboard WebSocket and exposes one
- * provider-aware surface for run management, history, and model discovery.
+ * provider-aware surface for run management, history, and model discovery,
+ * plus graceful finish, star ratings and task scores for runs that ended.
  *
  * Merged into the base spec by `server/openapi-extra.js` -> `createOpenApiSpec()`.
  * Exports exactly `{ tags, schemas, paths }`. Every schema name is prefixed
@@ -217,6 +218,12 @@ const schemas = {
           "Whether the current turn is still running (`working`) or has ended with a `result` envelope and the conversation waits for the user (`waiting`). A follow-up via POST /api/run/{id}/message sets it back to `working`. Codex runs derive it from whether a turn is open.",
         example: "waiting",
       },
+      finishing: {
+        type: "boolean",
+        description:
+          "True once POST /api/run/{id}/finish has closed the conversation's stdin and the process is exiting. Absent on Codex runs.",
+        example: false,
+      },
       lastActivity: {
         type: "string",
         nullable: true,
@@ -323,6 +330,9 @@ const schemas = {
       "started_at",
       "ended_at",
       "isLive",
+      "outcome",
+      "rating",
+      "score",
     ],
     properties: {
       id: {
@@ -412,6 +422,154 @@ const schemas = {
         description:
           "Computed at request time: true when a live in-memory handle for this id is currently `running` or `spawning`. Lets the UI mark which history rows are re-attachable.",
         example: false,
+      },
+      outcome: {
+        allOf: [{ $ref: "#/components/schemas/RunOutcome" }],
+        nullable: true,
+        description:
+          "What the run itself recorded at each turn (from `dashboard_run_outcomes`). Null when nothing was recorded: Codex runs, runs from before this feature, or a resumed conversation that never received a message.",
+      },
+      rating: {
+        allOf: [{ $ref: "#/components/schemas/RunRating" }],
+        nullable: true,
+        description: "The person's star rating, or null while the run is unrated.",
+      },
+      score: {
+        allOf: [{ $ref: "#/components/schemas/RunTaskScore" }],
+        nullable: true,
+        description:
+          "Task score computed at request time from the rating and outcome; null until rated.",
+      },
+    },
+  },
+
+  RunOutcome: {
+    type: "object",
+    description:
+      "Facts the spawner records on every `result` envelope and follow-up of a Claude Code run.",
+    required: ["turns", "errorTurns", "lastTurnFailed", "turnOpen", "tokens", "tokensApprox"],
+    properties: {
+      turns: {
+        type: "integer",
+        minimum: 0,
+        description: "Turns that ended with a `result` envelope.",
+        example: 3,
+      },
+      errorTurns: {
+        type: "integer",
+        minimum: 0,
+        description: "Turns whose `result` envelope had `is_error: true`.",
+        example: 0,
+      },
+      lastTurnFailed: {
+        type: "boolean",
+        description: "Whether the latest finished turn ended in an error.",
+        example: false,
+      },
+      turnOpen: {
+        type: "boolean",
+        description:
+          "Whether a turn was still running when the facts were last saved; for an ended run it means the run was cut off mid-turn.",
+        example: false,
+      },
+      tokens: {
+        type: "integer",
+        nullable: true,
+        description:
+          "Tokens this run used: input + output + cache writes summed over every model in `modelUsage`, without cache reads. Null when no `result` carried usage.",
+        example: 245000,
+      },
+      tokensApprox: {
+        type: "boolean",
+        description:
+          "True when `tokens` is an estimate: a resumed session (the CLI restores earlier totals, so the first turn sets a baseline) or a CLI without `modelUsage`.",
+        example: false,
+      },
+    },
+  },
+
+  RunRating: {
+    type: "object",
+    description: "The person's rating of a run, given after it ended.",
+    required: ["stars", "note", "ratedAt"],
+    properties: {
+      stars: { type: "integer", minimum: 1, maximum: 5, example: 4 },
+      note: { type: "string", nullable: true, example: "Fixed, but the tests needed a nudge." },
+      ratedAt: { type: "string", format: "date-time", example: "2026-12-02T09:30:00.000Z" },
+    },
+  },
+
+  RunTaskScore: {
+    type: "object",
+    description:
+      "Task score v1 (0–100). `base` comes from the stars (1★ 0, 2★ 25, 3★ 50, 4★ 75, 5★ 100). `runPenalty` takes 10% off when some turn ended in an error but the run recovered, and 20% when the last turn failed or the run was cut off mid-turn. `tokenPenalty` takes 10% off above 300k tokens and 20% above 1M. Unknown facts take nothing off. value = round(base × (100 − runPenalty − tokenPenalty) / 100).",
+    required: ["formula", "value", "base", "run", "runPenalty", "tokens", "tokenPenalty"],
+    properties: {
+      formula: { type: "string", enum: ["v1"], example: "v1" },
+      value: { type: "integer", minimum: 0, maximum: 100, example: 68 },
+      base: { type: "integer", enum: [0, 25, 50, 75, 100], example: 75 },
+      run: {
+        type: "string",
+        enum: ["clean", "recovered", "unfinished", "unknown"],
+        example: "clean",
+      },
+      runPenalty: { type: "integer", enum: [0, 10, 20], example: 0 },
+      tokens: { type: "string", enum: ["low", "medium", "high", "unknown"], example: "medium" },
+      tokenPenalty: { type: "integer", enum: [0, 10, 20], example: 10 },
+    },
+  },
+
+  RunRatingRequest: {
+    type: "object",
+    required: ["stars"],
+    properties: {
+      stars: { type: "integer", minimum: 1, maximum: 5, description: "Whole stars, 1 to 5." },
+      note: {
+        type: "string",
+        nullable: true,
+        maxLength: 2000,
+        description: "Optional comment; trimmed, and an empty note is stored as null.",
+      },
+    },
+  },
+
+  RunScoreSummary: {
+    type: "object",
+    description: "Task scores of runs that ended in a period, for the effectiveness overview.",
+    required: [
+      "days",
+      "since",
+      "formula",
+      "rated",
+      "unrated",
+      "averageScore",
+      "averageStars",
+      "starCounts",
+    ],
+    properties: {
+      days: { type: "integer", minimum: 1, maximum: 365, example: 30 },
+      since: { type: "string", format: "date-time", example: "2026-11-02T09:30:00.000Z" },
+      formula: { type: "string", enum: ["v1"], example: "v1" },
+      rated: { type: "integer", minimum: 0, description: "Ended runs with a rating.", example: 12 },
+      unrated: {
+        type: "integer",
+        minimum: 0,
+        description: "Ended runs nobody has rated yet.",
+        example: 3,
+      },
+      averageScore: { type: "integer", nullable: true, example: 78 },
+      averageStars: { type: "number", nullable: true, example: 4.2 },
+      starCounts: {
+        type: "object",
+        description: "How many rated runs got each number of stars.",
+        properties: {
+          1: { type: "integer" },
+          2: { type: "integer" },
+          3: { type: "integer" },
+          4: { type: "integer" },
+          5: { type: "integer" },
+        },
+        example: { 1: 0, 2: 1, 3: 1, 4: 6, 5: 4 },
       },
     },
   },
@@ -936,9 +1094,58 @@ const paths = {
                     started_at: "2026-06-25T17:00:00.000Z",
                     ended_at: "2026-06-25T17:01:42.500Z",
                     isLive: false,
+                    outcome: {
+                      turns: 3,
+                      errorTurns: 0,
+                      lastTurnFailed: false,
+                      turnOpen: false,
+                      tokens: 412000,
+                      tokensApprox: false,
+                    },
+                    rating: { stars: 4, note: null, ratedAt: "2026-06-25T17:05:00.000Z" },
+                    score: {
+                      formula: "v1",
+                      value: 68,
+                      base: 75,
+                      run: "clean",
+                      runPenalty: 0,
+                      tokens: "medium",
+                      tokenPenalty: 10,
+                    },
                   },
                 ],
               },
+            },
+          },
+        },
+        403: ebadOrigin403,
+      },
+    },
+  },
+
+  "/api/run/scores": {
+    get: {
+      tags: ["Run"],
+      summary: "Total the task scores of a period",
+      description:
+        "Averages the task scores and stars of dashboard runs that started in the last `days` days and have ended, and counts how many are still unrated. Read-only. The loopback same-origin guard applies.",
+      operationId: "runScoreSummary",
+      parameters: [
+        {
+          name: "days",
+          in: "query",
+          required: false,
+          schema: { type: "integer", minimum: 1, maximum: 365, default: 30 },
+          description: "Period length in days (default 30, clamped to 1–365).",
+          example: 30,
+        },
+      ],
+      responses: {
+        200: {
+          description: "Score totals for the period",
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/RunScoreSummary" },
             },
           },
         },
@@ -1138,6 +1345,117 @@ const paths = {
               schema: { $ref: "#/components/schemas/ErrorResponse" },
               example: { error: { code: "ENOTFOUND", message: "run not found" } },
             },
+          },
+        },
+      },
+    },
+  },
+
+  "/api/run/{id}/finish": {
+    post: {
+      tags: ["Run"],
+      summary: "Finish a conversation that waits for the user",
+      description:
+        "Ends a Claude Code conversation run gracefully: closes its stdin so Claude exits on its own, and the run ends `completed` (reported over `run_status` as usual) instead of `killed`. Only allowed while the agent waits for the user (`turnState: waiting`); a working agent has to be stopped with DELETE. If the process has not exited 15 s later it is sent SIGTERM and still ends `completed`. Codex runs cannot be finished this way. The loopback same-origin guard applies.",
+      operationId: "runFinish",
+      parameters: [
+        {
+          name: "id",
+          in: "path",
+          required: true,
+          schema: { type: "string", format: "uuid" },
+          description: "Run id (RunHandle.id).",
+          example: "3f2c9a1e-7b4d-4e21-9b6a-1d2e3f4a5b6c",
+        },
+      ],
+      responses: {
+        200: {
+          description: "Stdin closed; the handle now reports `finishing: true`",
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/RunHandle" } },
+          },
+        },
+        400: {
+          description:
+            "EWRONGMODE (a headless run) or EUNSUPPORTED (a Codex run; stop it instead).",
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+          },
+        },
+        403: ebadOrigin403,
+        404: {
+          description: "No live run with this id (ENOTFOUND).",
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+          },
+        },
+        409: {
+          description:
+            "EWORKING (the agent is still working on a turn) or ENOTRUNNING (the run already ended).",
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/ErrorResponse" },
+              example: {
+                error: { code: "EWORKING", message: "the agent is still working; stop it instead" },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+
+  "/api/run/{id}/rating": {
+    post: {
+      tags: ["Run"],
+      summary: "Rate a run that has ended",
+      description:
+        "Stores the person's 1–5 star rating and optional note for a run that has ended (any of `completed`, `error`, `killed`, `abandoned`), replacing an earlier rating. Works for any run in `dashboard_runs`, long after its handle was reaped. Returns the run as a history item with its outcome, rating and task score. The loopback same-origin guard applies.",
+      operationId: "runRate",
+      parameters: [
+        {
+          name: "id",
+          in: "path",
+          required: true,
+          schema: { type: "string", format: "uuid" },
+          description: "Run id (RunHandle.id / RunHistoryItem.id).",
+          example: "3f2c9a1e-7b4d-4e21-9b6a-1d2e3f4a5b6c",
+        },
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/RunRatingRequest" },
+            example: { stars: 4, note: "Fixed, but the tests needed a nudge." },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description: "Rating saved",
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/RunHistoryItem" } },
+          },
+        },
+        400: {
+          description:
+            "EBADRATING: stars is not a whole number from 1 to 5, or the note is not a string of at most 2000 characters.",
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+          },
+        },
+        403: ebadOrigin403,
+        404: {
+          description: "No run with this id in the history (ENOTFOUND).",
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+          },
+        },
+        409: {
+          description: "ERUNNING: the run is still live; finish or stop it first.",
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
           },
         },
       },

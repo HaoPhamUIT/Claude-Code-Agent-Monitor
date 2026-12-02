@@ -29,6 +29,12 @@
  * (`lastActivity`) and its latest TodoWrite tally (`progress`). The command
  * centre's agent inbox reads these without replaying every stream.
  *
+ * For the task score, every `result` envelope and every follow-up also records
+ * the run's outcome facts (turns, turns that ended in an error, whether a turn
+ * is still open, and tokens used without cache reads) through dashboard-runs.
+ * A conversation that waits for the user can be finished gracefully: stdin is
+ * closed, Claude exits 0 and the run ends `completed` instead of `killed`.
+ *
  * Each handle keeps a bounded in-memory envelope log (cap 500) so a client
  * that attaches late can replay what it missed. Completed handles are reaped
  * after 5 min — but the underlying transcripts persist via the normal hook
@@ -62,6 +68,18 @@ function recordRun(handle) {
 function patchRun(args) {
   if (dashboardRuns) dashboardRuns.patchRun(args);
 }
+function recordOutcome(handle) {
+  if (!dashboardRuns) return;
+  dashboardRuns.recordOutcome({
+    id: handle.id,
+    turnCount: handle.turnCount,
+    errorTurns: handle.errorTurns,
+    lastTurnFailed: handle.lastTurnFailed,
+    turnOpen: handle.turnOpen,
+    tokensUsed: handle.tokensUsed,
+    tokensApprox: handle.tokensApprox,
+  });
+}
 
 // Effectively uncapped — claude's terminal TUI doesn't gate concurrent
 // sessions, so we don't either. The number is high enough that a buggy
@@ -76,6 +94,7 @@ const STDERR_TAIL_BYTES = 4 * 1024;
 // balloon memory. Late-attaching clients get this much history; the full
 // transcript is always available via the existing /sessions/<id> view.
 const MAX_ENVELOPES_PER_HANDLE = 500;
+const FINISH_GRACE_MS = 15 * 1000;
 
 const handles = new Map();
 const reapers = new Map();
@@ -156,10 +175,53 @@ function todoProgress(input) {
  * @param {object} handle - The run handle to update in place.
  * @param {unknown} envelope - One parsed stream-json envelope.
  */
+function tokenSum(input, output, cacheWrite) {
+  const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  return n(input) + n(output) + n(cacheWrite);
+}
+
+function processTokens(modelUsage) {
+  if (!modelUsage || typeof modelUsage !== "object") return null;
+  let total = null;
+  for (const usage of Object.values(modelUsage)) {
+    if (!usage || typeof usage !== "object") continue;
+    total =
+      (total ?? 0) +
+      tokenSum(usage.inputTokens, usage.outputTokens, usage.cacheCreationInputTokens);
+  }
+  return total;
+}
+
+function turnTokens(usage) {
+  if (!usage || typeof usage !== "object") return null;
+  return tokenSum(usage.input_tokens, usage.output_tokens, usage.cache_creation_input_tokens);
+}
+
+function countTokens(handle, envelope) {
+  const cumulative = processTokens(envelope.modelUsage);
+  const turn = turnTokens(envelope.usage);
+  if (cumulative !== null) {
+    if (handle.tokenBaseline === null) {
+      handle.tokenBaseline = handle.resumeSessionId ? Math.max(0, cumulative - (turn ?? 0)) : 0;
+    }
+    handle.tokensUsed = Math.max(0, cumulative - handle.tokenBaseline);
+    handle.tokensApprox = Boolean(handle.resumeSessionId);
+  } else if (turn !== null) {
+    handle.tokensUsed = (handle.tokensUsed ?? 0) + turn;
+    handle.tokensApprox = true;
+  }
+}
+
 function trackTurn(handle, envelope) {
   if (!envelope || typeof envelope !== "object") return;
   if (envelope.type === "result") {
     handle.turnState = "waiting";
+    handle.turnOpen = false;
+    handle.turnCount += 1;
+    handle.lastTurnFailed = envelope.is_error === true;
+    if (handle.lastTurnFailed) handle.errorTurns += 1;
+    countTokens(handle, envelope);
+    recordOutcome(handle);
     return;
   }
   if (envelope.type !== "assistant") return;
@@ -307,7 +369,7 @@ function attachStreamHandlers(handle) {
     if (handle.status === "killed") {
       // already broadcast — patchRun already happened in stop()
     } else {
-      handle.status = code === 0 ? "completed" : "error";
+      handle.status = code === 0 || handle.finishing ? "completed" : "error";
       handle.exitCode = code;
       handle.signal = signal;
       handle.endedAt = Date.now();
@@ -388,6 +450,7 @@ function spawnRun(args) {
   }
 
   const id = randomUUID();
+  const opening = mode === "headless" || Boolean(prompt && prompt.trim());
   const argv = buildArgv({ prompt, mode, model, permissionMode, resumeSessionId, effort });
   // cross-spawn handles the Windows `.cmd` shim safely (see the require above);
   // deliberately no `shell` option, so argv is never parsed by cmd.exe.
@@ -418,7 +481,15 @@ function spawnRun(args) {
     error: null,
     sessionId: resumeSessionId || null, // optimistic; will be confirmed by system/init envelope
     // A resumed conversation with no prompt idles until the user types.
-    turnState: mode === "headless" || (prompt && prompt.trim()) ? "working" : "waiting",
+    turnState: opening ? "working" : "waiting",
+    turnOpen: opening,
+    turnCount: 0,
+    errorTurns: 0,
+    lastTurnFailed: false,
+    tokenBaseline: null,
+    tokensUsed: null,
+    tokensApprox: false,
+    finishing: false,
     lastActivity: null,
     progress: null,
     envelopeCount: 0,
@@ -429,6 +500,7 @@ function spawnRun(args) {
   };
   handles.set(id, handle);
   recordRun(handle);
+  if (opening) recordOutcome(handle);
 
   attachStreamHandlers(handle);
 
@@ -480,8 +552,43 @@ function sendInput(id, text) {
   const messageId = randomUUID();
   handle.child.stdin.write(userEnvelope(text, messageId));
   handle.turnState = "working";
+  handle.turnOpen = true;
+  recordOutcome(handle);
   broadcast("run_input_ack", { id, messageId, at: Date.now() });
   return { messageId };
+}
+
+function finishRun(id) {
+  const handle = handles.get(id);
+  if (!handle) throw makeErr("ENOTFOUND", "run not found");
+  if (handle.mode !== "conversation") {
+    throw makeErr("EWRONGMODE", "only conversation runs can be finished");
+  }
+  if (handle.status !== "running" && handle.status !== "spawning") {
+    throw makeErr("ENOTRUNNING", `run is ${handle.status}`);
+  }
+  if (handle.finishing) return publicHandle(handle);
+  if (handle.turnState !== "waiting") {
+    throw makeErr("EWORKING", "the agent is still working; stop it instead");
+  }
+  handle.finishing = true;
+  try {
+    handle.child.stdin.end();
+  } catch {
+    /* ignore */
+  }
+  const timer = setTimeout(() => {
+    const h = handles.get(id);
+    if (h && (h.status === "running" || h.status === "spawning") && h.child && !h.child.killed) {
+      try {
+        h.child.kill("SIGTERM");
+      } catch {
+        /* ignore */
+      }
+    }
+  }, FINISH_GRACE_MS);
+  if (typeof timer.unref === "function") timer.unref();
+  return publicHandle(handle);
 }
 
 function killRun(id) {
@@ -537,6 +644,7 @@ function publicHandle(handle, opts = {}) {
     error: handle.error,
     sessionId: handle.sessionId,
     turnState: handle.turnState || null,
+    finishing: Boolean(handle.finishing),
     lastActivity: handle.lastActivity || null,
     progress: handle.progress || null,
     envelopeCount: handle.envelopeCount,
@@ -589,6 +697,14 @@ function __injectChildForTest({ child, mode = "conversation", prompt = "test" })
     error: null,
     sessionId: null,
     turnState: "working",
+    turnOpen: true,
+    turnCount: 0,
+    errorTurns: 0,
+    lastTurnFailed: false,
+    tokenBaseline: null,
+    tokensUsed: null,
+    tokensApprox: false,
+    finishing: false,
     lastActivity: null,
     progress: null,
     envelopeCount: 0,
@@ -611,6 +727,7 @@ function __reset() {
 module.exports = {
   spawnRun,
   sendInput,
+  finishRun,
   killRun,
   getRun,
   listRuns,

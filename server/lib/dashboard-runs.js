@@ -5,9 +5,13 @@
  * 5 min after exit, which is fine for live re-attach but loses historical
  * data. This module mirrors every spawn / status transition into a sqlite row
  * so the Run Agent page can show a full history and resume either provider.
+ * It also keeps each run's outcome in `dashboard_run_outcomes`: the facts the
+ * spawner records at every turn (turns, error turns, a turn left open, tokens)
+ * and the star rating and note the person gives once the run has ended.
  *
- * All db operations are wrapped in try/catch so a failure here can never
- * take down a live run — persistence is a side benefit, not a blocker.
+ * Spawner-facing db operations are wrapped in try/catch so a failure here can
+ * never take down a live run — persistence is a side benefit, not a blocker.
+ * Saving a rating is the exception: it throws so the route can report it.
  *
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -141,4 +145,100 @@ function reconcileOrphans() {
   }
 }
 
-module.exports = { recordRun, patchRun, listRuns, getRun, reconcileOrphans };
+const outcomeFactsStmt = db.prepare(`
+  INSERT INTO dashboard_run_outcomes (
+    run_id, turn_count, error_turns, last_turn_failed, turn_open, tokens_used, tokens_approx, facts_at
+  ) VALUES (
+    @run_id, @turn_count, @error_turns, @last_turn_failed, @turn_open, @tokens_used, @tokens_approx,
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  )
+  ON CONFLICT(run_id) DO UPDATE SET
+    turn_count = excluded.turn_count,
+    error_turns = excluded.error_turns,
+    last_turn_failed = excluded.last_turn_failed,
+    turn_open = excluded.turn_open,
+    tokens_used = excluded.tokens_used,
+    tokens_approx = excluded.tokens_approx,
+    facts_at = excluded.facts_at
+`);
+
+const rateStmt = db.prepare(`
+  INSERT INTO dashboard_run_outcomes (run_id, stars, note, rated_at)
+  VALUES (@run_id, @stars, @note, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ON CONFLICT(run_id) DO UPDATE SET
+    stars = excluded.stars,
+    note = excluded.note,
+    rated_at = excluded.rated_at
+`);
+
+const outcomesStmt = db.prepare(`
+  SELECT * FROM dashboard_run_outcomes
+  WHERE run_id IN (SELECT value FROM json_each(@ids))
+`);
+
+const endedSinceStmt = db.prepare(`
+  SELECT r.id, r.status, o.turn_count, o.error_turns, o.last_turn_failed, o.turn_open,
+         o.tokens_used, o.tokens_approx, o.facts_at, o.stars, o.note, o.rated_at
+  FROM dashboard_runs r
+  LEFT JOIN dashboard_run_outcomes o ON o.run_id = r.id
+  WHERE r.started_at >= @since AND r.status NOT IN ('spawning', 'running')
+`);
+
+function recordOutcome({
+  id,
+  turnCount,
+  errorTurns,
+  lastTurnFailed,
+  turnOpen,
+  tokensUsed,
+  tokensApprox,
+}) {
+  try {
+    outcomeFactsStmt.run({
+      run_id: id,
+      turn_count: turnCount || 0,
+      error_turns: errorTurns || 0,
+      last_turn_failed: lastTurnFailed ? 1 : 0,
+      turn_open: turnOpen ? 1 : 0,
+      tokens_used: typeof tokensUsed === "number" ? Math.round(tokensUsed) : null,
+      tokens_approx: tokensApprox ? 1 : 0,
+    });
+  } catch {
+    /* persistence is best-effort */
+  }
+}
+
+function rateRun(id, { stars, note }) {
+  rateStmt.run({ run_id: id, stars, note: note || null });
+}
+
+function outcomesFor(ids) {
+  const byId = new Map();
+  if (!Array.isArray(ids) || ids.length === 0) return byId;
+  try {
+    for (const row of outcomesStmt.all({ ids: JSON.stringify(ids) })) byId.set(row.run_id, row);
+  } catch {
+    /* no outcomes: runs show as unrated */
+  }
+  return byId;
+}
+
+function endedRunsSince(sinceIso) {
+  try {
+    return endedSinceStmt.all({ since: sinceIso });
+  } catch {
+    return [];
+  }
+}
+
+module.exports = {
+  recordRun,
+  patchRun,
+  listRuns,
+  getRun,
+  reconcileOrphans,
+  recordOutcome,
+  rateRun,
+  outcomesFor,
+  endedRunsSince,
+};

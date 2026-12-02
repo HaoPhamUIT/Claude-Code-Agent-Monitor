@@ -422,6 +422,20 @@ db.exec(`
     ended_at TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS dashboard_run_outcomes (
+    run_id TEXT PRIMARY KEY,
+    turn_count INTEGER NOT NULL DEFAULT 0,
+    error_turns INTEGER NOT NULL DEFAULT 0,
+    last_turn_failed INTEGER NOT NULL DEFAULT 0,
+    turn_open INTEGER NOT NULL DEFAULT 0,
+    tokens_used INTEGER,
+    tokens_approx INTEGER NOT NULL DEFAULT 0,
+    facts_at TEXT,
+    stars INTEGER CHECK (stars IS NULL OR (stars BETWEEN 1 AND 5)),
+    note TEXT,
+    rated_at TEXT
+  );
+
   CREATE INDEX IF NOT EXISTS idx_agents_session ON agents(session_id);
   CREATE INDEX IF NOT EXISTS idx_agents_status ON agents(status);
   CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id);

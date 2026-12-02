@@ -2,7 +2,8 @@
  * @file run.test.js
  * @description Tests for the Run feature: spawner injection, route
  * validation, same-origin guard, cwd suggestions, resume validation,
- * envelope storage / attach, and end-to-end handle lifecycle. Uses a fake
+ * envelope storage / attach, end-to-end handle lifecycle, graceful finish,
+ * outcome facts, and star ratings with task scores. Uses a fake
  * child (PassThrough streams + EventEmitter) so we never invoke the real
  * `claude` binary.
  * @author Son Nguyen <hoangson091104@gmail.com>
@@ -301,6 +302,272 @@ describe("/api/run", () => {
     const { body } = await fetchJson(`/api/run/${handle.id}`);
     assert.equal(body.envelopes, undefined);
     assert.equal(body.envelopeCount, 1);
+  });
+
+  it("POST /:id/finish returns 404 for an unknown run", async () => {
+    const { status, body } = await fetchJson("/api/run/nope/finish", { method: "POST" });
+    assert.equal(status, 404);
+    assert.equal(body.error.code, "ENOTFOUND");
+  });
+
+  it("POST /:id/finish refuses while the agent is working, then ends a waiting run", async () => {
+    const fake = makeFakeChild();
+    const handle = runs.__injectChildForTest({ child: fake, mode: "conversation" });
+    fake.stdout.write(`{"type":"system","subtype":"init","session_id":"s-finish"}\n`);
+    await new Promise((r) => setImmediate(r));
+    const busy = await fetchJson(`/api/run/${handle.id}/finish`, { method: "POST" });
+    assert.equal(busy.status, 409);
+    assert.equal(busy.body.error.code, "EWORKING");
+
+    fake.stdout.write(`{"type":"result","subtype":"success","is_error":false}\n`);
+    await new Promise((r) => setImmediate(r));
+    const done = await fetchJson(`/api/run/${handle.id}/finish`, { method: "POST" });
+    assert.equal(done.status, 200);
+    assert.equal(done.body.finishing, true);
+    assert.equal(fake.stdin.writableEnded, true);
+  });
+
+  it("POST /:id/rating validates stars and note", async () => {
+    for (const stars of [0, 6, 2.5, "4", null]) {
+      const { status, body } = await fetchJson("/api/run/any/rating", {
+        method: "POST",
+        body: { stars },
+      });
+      assert.equal(status, 400, `stars=${stars}`);
+      assert.equal(body.error.code, "EBADRATING");
+    }
+    const badNote = await fetchJson("/api/run/any/rating", {
+      method: "POST",
+      body: { stars: 3, note: 5 },
+    });
+    assert.equal(badNote.status, 400);
+    const longNote = await fetchJson("/api/run/any/rating", {
+      method: "POST",
+      body: { stars: 3, note: "x".repeat(2001) },
+    });
+    assert.equal(longNote.status, 400);
+  });
+
+  it("POST /:id/rating returns 404 for an unknown run", async () => {
+    const { status, body } = await fetchJson("/api/run/nope/rating", {
+      method: "POST",
+      body: { stars: 4 },
+    });
+    assert.equal(status, 404);
+    assert.equal(body.error.code, "ENOTFOUND");
+  });
+
+  it("POST /:id/rating refuses a run that has not ended", async () => {
+    const handle = runs.__injectChildForTest({ child: makeFakeChild(), mode: "conversation" });
+    require("../lib/dashboard-runs").recordRun(handle);
+    const { status, body } = await fetchJson(`/api/run/${handle.id}/rating`, {
+      method: "POST",
+      body: { stars: 4 },
+    });
+    assert.equal(status, 409);
+    assert.equal(body.error.code, "ERUNNING");
+  });
+
+  it("rates an ended run and shows the rating and score in history and the period total", async () => {
+    const store = require("../lib/dashboard-runs");
+    const id = "rated-run-1";
+    store.recordRun({
+      id,
+      mode: "conversation",
+      cwd: TMP,
+      prompt: "Fix the login bug",
+      status: "completed",
+      startedAt: Date.now() - 60_000,
+      endedAt: Date.now(),
+    });
+    store.recordOutcome({
+      id,
+      turnCount: 2,
+      errorTurns: 1,
+      lastTurnFailed: false,
+      turnOpen: false,
+      tokensUsed: 450_000,
+      tokensApprox: false,
+    });
+    const before = await fetchJson("/api/run/scores?days=7");
+    const rated = await fetchJson(`/api/run/${id}/rating`, {
+      method: "POST",
+      body: { stars: 5, note: "  Fixed and tested  " },
+    });
+    assert.equal(rated.status, 200);
+    assert.equal(rated.body.id, id);
+    assert.equal(rated.body.isLive, false);
+    assert.deepEqual(rated.body.rating.stars, 5);
+    assert.equal(rated.body.rating.note, "Fixed and tested");
+    assert.equal(rated.body.outcome.turns, 2);
+    assert.equal(rated.body.score.run, "recovered");
+    assert.equal(rated.body.score.tokens, "medium");
+    assert.equal(rated.body.score.value, 80);
+
+    const again = await fetchJson(`/api/run/${id}/rating`, {
+      method: "POST",
+      body: { stars: 3 },
+    });
+    assert.equal(again.body.rating.stars, 3);
+    assert.equal(again.body.rating.note, null);
+    assert.equal(again.body.score.value, 40);
+
+    const history = await fetchJson("/api/run/history?limit=500");
+    const row = history.body.items.find((item) => item.id === id);
+    assert.equal(row.rating.stars, 3);
+    assert.equal(row.score.value, 40);
+    const unratedRow = history.body.items.find((item) => item.id !== id);
+    if (unratedRow) assert.equal(unratedRow.score, null);
+
+    const after = await fetchJson("/api/run/scores?days=7");
+    assert.equal(after.status, 200);
+    assert.equal(after.body.days, 7);
+    assert.equal(after.body.formula, "v1");
+    assert.equal(after.body.rated, before.body.rated + 1);
+    assert.equal(after.body.starCounts["3"], before.body.starCounts["3"] + 1);
+  });
+
+  it("GET /scores clamps the period", async () => {
+    assert.equal((await fetchJson("/api/run/scores?days=0")).body.days, 1);
+    assert.equal((await fetchJson("/api/run/scores?days=9999")).body.days, 365);
+    assert.equal((await fetchJson("/api/run/scores?days=abc")).body.days, 30);
+  });
+});
+
+describe("run outcome facts", () => {
+  beforeEach(() => {
+    runs.__reset();
+  });
+
+  const outcomeOf = (id) => require("../lib/dashboard-runs").outcomesFor([id]).get(id);
+
+  it("records turns, error turns and tokens without cache reads at each result", async () => {
+    const fake = makeFakeChild();
+    const handle = runs.__injectChildForTest({ child: fake, mode: "conversation" });
+    fake.stdout.write(
+      `${JSON.stringify({
+        type: "result",
+        is_error: false,
+        usage: { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 100 },
+        modelUsage: {
+          main: {
+            inputTokens: 10,
+            outputTokens: 5,
+            cacheCreationInputTokens: 100,
+            cacheReadInputTokens: 99_999,
+          },
+          helper: { inputTokens: 1, outputTokens: 1, cacheCreationInputTokens: 0 },
+        },
+      })}\n`
+    );
+    await new Promise((r) => setImmediate(r));
+    let saved = outcomeOf(handle.id);
+    assert.equal(saved.turn_count, 1);
+    assert.equal(saved.error_turns, 0);
+    assert.equal(saved.turn_open, 0);
+    assert.equal(saved.tokens_used, 117);
+    assert.equal(saved.tokens_approx, 0);
+
+    runs.sendInput(handle.id, "next");
+    assert.equal(outcomeOf(handle.id).turn_open, 1);
+
+    fake.stdout.write(
+      `${JSON.stringify({
+        type: "result",
+        is_error: true,
+        modelUsage: { main: { inputTokens: 20, outputTokens: 30, cacheCreationInputTokens: 200 } },
+      })}\n`
+    );
+    await new Promise((r) => setImmediate(r));
+    saved = outcomeOf(handle.id);
+    assert.equal(saved.turn_count, 2);
+    assert.equal(saved.error_turns, 1);
+    assert.equal(saved.last_turn_failed, 1);
+    assert.equal(saved.turn_open, 0);
+    assert.equal(saved.tokens_used, 250);
+  });
+
+  it("counts only this run's tokens when a resumed session carries earlier totals", async () => {
+    const fake = makeFakeChild();
+    const handle = runs.__injectChildForTest({ child: fake, mode: "conversation" });
+    handle.resumeSessionId = "earlier-session";
+    fake.stdout.write(
+      `${JSON.stringify({
+        type: "result",
+        usage: { input_tokens: 0, output_tokens: 20, cache_creation_input_tokens: 80 },
+        modelUsage: { main: { inputTokens: 0, outputTokens: 220, cacheCreationInputTokens: 880 } },
+      })}\n`
+    );
+    await new Promise((r) => setImmediate(r));
+    assert.equal(outcomeOf(handle.id).tokens_used, 100);
+    assert.equal(outcomeOf(handle.id).tokens_approx, 1);
+    fake.stdout.write(
+      `${JSON.stringify({
+        type: "result",
+        modelUsage: { main: { inputTokens: 0, outputTokens: 300, cacheCreationInputTokens: 1000 } },
+      })}\n`
+    );
+    await new Promise((r) => setImmediate(r));
+    assert.equal(outcomeOf(handle.id).tokens_used, 300);
+  });
+
+  it("keeps a turn open when the run is stopped mid-work", async () => {
+    const fake = makeFakeChild();
+    const handle = runs.__injectChildForTest({ child: fake, mode: "conversation" });
+    fake.stdout.write(`{"type":"result","is_error":false}\n`);
+    await new Promise((r) => setImmediate(r));
+    runs.sendInput(handle.id, "do more");
+    runs.killRun(handle.id);
+    await new Promise((r) => setImmediate(r));
+    const saved = outcomeOf(handle.id);
+    assert.equal(saved.turn_count, 1);
+    assert.equal(saved.turn_open, 1);
+    assert.equal(saved.tokens_used, null);
+  });
+
+  it("finishRun closes stdin on a waiting conversation and ends it completed", async () => {
+    const fake = makeFakeChild();
+    const handle = runs.__injectChildForTest({ child: fake, mode: "conversation" });
+    assert.throws(
+      () => runs.finishRun(handle.id),
+      (err) => err.code === "EWORKING"
+    );
+    fake.stdout.write(`{"type":"result","is_error":false}\n`);
+    await new Promise((r) => setImmediate(r));
+    const finishing = runs.finishRun(handle.id);
+    assert.equal(finishing.finishing, true);
+    assert.equal(fake.stdin.writableEnded, true);
+    assert.equal(runs.finishRun(handle.id).finishing, true);
+    fake.emit("exit", 0, null);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(runs.getRun(handle.id).status, "completed");
+    assert.throws(
+      () => runs.finishRun(handle.id),
+      (err) => err.code === "ENOTRUNNING"
+    );
+  });
+
+  it("a finished run that needed the fallback signal still ends completed", async () => {
+    const fake = makeFakeChild();
+    const handle = runs.__injectChildForTest({ child: fake, mode: "conversation" });
+    fake.stdout.write(`{"type":"result","is_error":false}\n`);
+    await new Promise((r) => setImmediate(r));
+    runs.finishRun(handle.id);
+    fake.emit("exit", null, "SIGTERM");
+    await new Promise((r) => setImmediate(r));
+    assert.equal(runs.getRun(handle.id).status, "completed");
+  });
+
+  it("finishRun rejects headless and unknown runs", () => {
+    const handle = runs.__injectChildForTest({ child: makeFakeChild(), mode: "headless" });
+    assert.throws(
+      () => runs.finishRun(handle.id),
+      (err) => err.code === "EWRONGMODE"
+    );
+    assert.throws(
+      () => runs.finishRun("missing"),
+      (err) => err.code === "ENOTFOUND"
+    );
   });
 });
 

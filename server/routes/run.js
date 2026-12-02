@@ -4,6 +4,9 @@
  * supervises Claude Code processes or interactive Codex app-server threads,
  * streams structured envelopes over the existing WebSocket, and exposes one
  * provider-aware surface for live runs, history, and dynamic model discovery.
+ * Also lets the person finish a waiting conversation gracefully, rate a run
+ * once it has ended (1–5 stars and a note), and read task score v1 for each
+ * run and in total for a period.
  *
  * Security model:
  *   - Local-first dashboard. The dashboard server is expected to bind to
@@ -28,6 +31,7 @@ const codexRuns = require("../lib/codex-run-spawner");
 const { startCodexAppServer } = require("../lib/codex-app-server");
 // Loopback-Origin guard, shared with the other routes that start processes.
 const { sameOriginGuard } = require("../lib/security");
+const { outcomeFromRow, ratingFromRow, scoreRun, summarize } = require("../lib/task-score");
 
 const router = Router();
 
@@ -85,6 +89,45 @@ function totalLiveCount() {
   return claudeRuns.liveCount() + codexRuns.liveCount();
 }
 
+const RATING_NOTE_MAX = 2000;
+const SCORE_DAYS_DEFAULT = 30;
+const SCORE_DAYS_MAX = 365;
+
+function runStore() {
+  try {
+    return require("../lib/dashboard-runs");
+  } catch {
+    return null;
+  }
+}
+
+// Cross-reference with live handles so the UI can mark which history
+// entries are still attached / running.
+function liveRunIds() {
+  const liveIds = new Set();
+  for (const h of allLiveRuns()) {
+    if (h.id && (h.status === "running" || h.status === "spawning")) liveIds.add(h.id);
+  }
+  return liveIds;
+}
+
+function withOutcomes(store, rows) {
+  const liveIds = liveRunIds();
+  const saved = store.outcomesFor(rows.map((row) => row.id));
+  return rows.map((row) => {
+    const entry = saved.get(row.id) || null;
+    const outcome = outcomeFromRow(entry);
+    const rating = ratingFromRow(entry);
+    return {
+      ...row,
+      isLive: liveIds.has(row.id),
+      outcome,
+      rating,
+      score: scoreRun(rating, outcome),
+    };
+  });
+}
+
 router.get("/", (_req, res) => {
   res.json({
     items: allLiveRuns(),
@@ -102,23 +145,21 @@ router.get("/", (_req, res) => {
  * runs are first.
  */
 router.get("/history", (req, res) => {
-  let dr = null;
-  try {
-    dr = require("../lib/dashboard-runs");
-  } catch {
-    return res.json({ items: [] });
-  }
+  const dr = runStore();
+  if (!dr) return res.json({ items: [] });
   const limit = Number.parseInt(String(req.query.limit || "50"), 10);
   const items = dr.listRuns({ limit: Number.isFinite(limit) ? limit : 50 });
-  // Cross-reference with live handles so the UI can mark which history
-  // entries are still attached / running.
-  const liveIds = new Set();
-  for (const h of allLiveRuns()) {
-    if (h.id && (h.status === "running" || h.status === "spawning")) liveIds.add(h.id);
-  }
-  res.json({
-    items: items.map((it) => ({ ...it, isLive: liveIds.has(it.id) })),
-  });
+  res.json({ items: withOutcomes(dr, items) });
+});
+
+router.get("/scores", (req, res) => {
+  const raw = Number.parseInt(String(req.query.days || SCORE_DAYS_DEFAULT), 10);
+  const days = Number.isFinite(raw)
+    ? Math.min(SCORE_DAYS_MAX, Math.max(1, raw))
+    : SCORE_DAYS_DEFAULT;
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const dr = runStore();
+  res.json({ days, since, ...summarize(dr ? dr.endedRunsSince(since) : []) });
 });
 
 /**
@@ -419,6 +460,65 @@ router.post("/:id/message", async (req, res) => {
     const status = err.code === "ENOTFOUND" ? 404 : 400;
     return res.status(status).json({ error: { code: err.code, message: err.message } });
   }
+});
+
+router.post("/:id/finish", (req, res) => {
+  if (codexRuns.getRun(req.params.id)) {
+    return res.status(400).json({
+      error: {
+        code: "EUNSUPPORTED",
+        message: "only Claude Code runs can be finished; stop this run instead",
+      },
+    });
+  }
+  try {
+    return res.json(claudeRuns.finishRun(req.params.id));
+  } catch (err) {
+    let status = 400;
+    if (err.code === "ENOTFOUND") status = 404;
+    else if (err.code === "EWORKING" || err.code === "ENOTRUNNING") status = 409;
+    return res.status(status).json({ error: { code: err.code, message: err.message } });
+  }
+});
+
+router.post("/:id/rating", (req, res) => {
+  const body = req.body || {};
+  const { stars } = body;
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
+    return res.status(400).json({
+      error: { code: "EBADRATING", message: "stars must be a whole number from 1 to 5" },
+    });
+  }
+  if (body.note != null && typeof body.note !== "string") {
+    return res
+      .status(400)
+      .json({ error: { code: "EBADRATING", message: "note must be a string" } });
+  }
+  const note = typeof body.note === "string" ? body.note.trim() : "";
+  if (note.length > RATING_NOTE_MAX) {
+    return res.status(400).json({
+      error: {
+        code: "EBADRATING",
+        message: `note must be at most ${RATING_NOTE_MAX} characters`,
+      },
+    });
+  }
+  const dr = runStore();
+  const row = dr ? dr.getRun(req.params.id) : null;
+  if (!row) {
+    return res.status(404).json({ error: { code: "ENOTFOUND", message: "run not found" } });
+  }
+  if (liveRunIds().has(row.id)) {
+    return res.status(409).json({
+      error: { code: "ERUNNING", message: "the run has not ended yet; finish or stop it first" },
+    });
+  }
+  try {
+    dr.rateRun(row.id, { stars, note: note || null });
+  } catch (err) {
+    return res.status(500).json({ error: { code: "EINTERNAL", message: err.message } });
+  }
+  return res.json(withOutcomes(dr, [row])[0]);
 });
 
 router.get("/:id", (req, res) => {
