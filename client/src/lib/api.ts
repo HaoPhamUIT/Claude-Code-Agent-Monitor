@@ -2331,6 +2331,14 @@ export const api = {
      */
     kill: (id: string) =>
       request<{ ok: true }>(`/run/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    finish: (id: string) =>
+      request<RunHandle>(`/run/${encodeURIComponent(id)}/finish`, { method: "POST" }),
+    rate: (id: string, stars: number, note?: string) =>
+      request<DashboardRunHistoryItem>(`/run/${encodeURIComponent(id)}/rating`, {
+        method: "POST",
+        body: JSON.stringify({ stars, note: note ?? null }),
+      }),
+    scores: (days = 30) => request<RunScoreSummary>(`/run/scores?days=${days}`),
   },
 
   // ─────────────────────────────── Connections API ────────────────────────────
@@ -3704,6 +3712,7 @@ export interface RunHandle {
   lastActivity?: string | null;
   /** Completed and total items of the latest TodoWrite call; null when none was made. */
   progress?: RunProgress | null;
+  finishing?: boolean;
   /** Count of stream-json envelopes emitted so far. */
   envelopeCount: number;
   /** Last chunk of captured stdout, for a quick inline preview. */
@@ -3777,6 +3786,50 @@ export interface DashboardRunHistoryItem {
    *  the UI can offer live actions like "send message"/"kill"); false once
    *  the handle has been reaped and only the DB row remains. */
   isLive: boolean;
+  outcome?: RunOutcome | null;
+  rating?: RunRating | null;
+  score?: RunTaskScore | null;
+}
+
+export type RunHealth = "clean" | "recovered" | "unfinished" | "unknown";
+
+export interface RunOutcome {
+  turns: number;
+  errorTurns: number;
+  lastTurnFailed: boolean;
+  turnOpen: boolean;
+  tokens: number | null;
+  tokensApprox: boolean;
+  health: RunHealth;
+}
+
+export interface RunRating {
+  stars: number;
+  note: string | null;
+  ratedAt: string | null;
+}
+
+export type RunTokenBand = "low" | "medium" | "high" | "unknown";
+
+export interface RunTaskScore {
+  formula: string;
+  value: number;
+  base: number;
+  run: RunHealth;
+  runPenalty: number;
+  tokens: RunTokenBand;
+  tokenPenalty: number;
+}
+
+export interface RunScoreSummary {
+  days: number;
+  since: string;
+  formula: string;
+  rated: number;
+  unrated: number;
+  averageScore: number | null;
+  averageStars: number | null;
+  starCounts: Record<string, number>;
 }
 
 /** One suggested working directory for the Run page's cwd picker. */

@@ -14,9 +14,14 @@
  * Choices (folder, trust level, model) are remembered per browser. The trust
  * level starts at full access; switching back to it from a lower level asks first.
  *
+ * A conversation waiting for the person can be finished, and a run that has
+ * ended can be rated with 1–5 stars; the inbox then shows its task score and
+ * the average of the last 30 days.
+ *
  * Data: `GET /api/run` + `/api/run/history` (polled every 5 s and refreshed on
- * `run_status`), `run_stream` envelopes for the open run, `GET /api/projects`
- * and `GET /api/connections` for the gate and warnings.
+ * `run_status`), `run_stream` envelopes for the open run, `GET /api/run/scores`
+ * for the average, `GET /api/projects` and `GET /api/connections` for the gate
+ * and warnings.
  *
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -33,6 +38,7 @@ import type {
   ModelChoice,
   RunHandle,
   RunListResponse,
+  RunScoreSummary,
 } from "../lib/api";
 import type { RunInputAckPayload, RunStreamPayload, WSMessage } from "../lib/types";
 import { eventBus } from "../lib/eventBus";
@@ -44,6 +50,7 @@ import {
   pickWorkspace,
   resumableSessions,
   sessionTitle,
+  withRatedRun,
   workspaceGate,
   type InboxItem,
   type ResumeTarget,
@@ -237,6 +244,16 @@ export function CommandCenter() {
     };
   }, [refreshRuns]);
   const inbox = useMemo(() => buildInbox(live?.items ?? [], history), [live, history]);
+  const [scores, setScores] = useState<RunScoreSummary | null>(null);
+  const refreshScores = useCallback(() => {
+    api.run
+      .scores(30)
+      .then(setScores)
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    refreshScores();
+  }, [refreshScores]);
 
   // ── The open conversation ──────────────────────────────────────────────
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -246,7 +263,8 @@ export function CommandCenter() {
   const [loadingConversation, setLoadingConversation] = useState(false);
   const [reply, setReply] = useState("");
   const pendingReply = useRef("");
-  const [busy, setBusy] = useState<"start" | "send" | "stop" | null>(null);
+  const [busy, setBusy] = useState<"start" | "send" | "stop" | "finish" | null>(null);
+  const [savingRating, setSavingRating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const selected = inbox.find((i) => i.id === selectedId) ?? null;
   const conversationCommands = useSlashCommands(selected?.cwd ?? "");
@@ -314,6 +332,7 @@ export function CommandCenter() {
         if ((env as { type?: string }).type === "result") refreshRuns();
       } else if (msg.type === "run_status") {
         refreshRuns();
+        refreshScores();
       } else if (msg.type === "run_input_ack") {
         const p = msg.data as RunInputAckPayload;
         if (p.id === selectedRef.current && pendingReply.current) {
@@ -324,7 +343,7 @@ export function CommandCenter() {
         refreshRuns();
       }
     });
-  }, [refreshRuns]);
+  }, [refreshRuns, refreshScores]);
 
   // ── Actions ────────────────────────────────────────────────────────────
   const chooseWorkspace = (choice: WorkspaceChoice) => {
@@ -454,6 +473,37 @@ export function CommandCenter() {
       setError(t("errors.stopFailed", { message: messageOf(err) }));
     } finally {
       setBusy(null);
+    }
+  };
+
+  const finish = async () => {
+    if (!selected || busy) return;
+    setBusy("finish");
+    setError(null);
+    try {
+      await api.run.finish(selected.id);
+      refreshRuns();
+    } catch (err) {
+      setError(t("errors.finishFailed", { message: messageOf(err) }));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const rate = async (stars: number, note: string) => {
+    const item = selected;
+    if (!item || savingRating) return;
+    setSavingRating(true);
+    setError(null);
+    try {
+      const rated = await api.run.rate(item.id, stars, note || undefined);
+      setHistory((prev) => withRatedRun(prev, rated));
+      refreshRuns();
+      refreshScores();
+    } catch (err) {
+      setError(t("errors.rateFailed", { message: messageOf(err) }));
+    } finally {
+      setSavingRating(false);
     }
   };
 
@@ -603,7 +653,12 @@ export function CommandCenter() {
       )}
 
       <div className="grid min-h-0 gap-4 lg:h-[min(72vh,760px)] lg:grid-cols-[minmax(280px,360px)_1fr]">
-        <AgentInbox items={inbox} selectedId={selectedId} onSelect={(item) => void open(item)} />
+        <AgentInbox
+          items={inbox}
+          selectedId={selectedId}
+          onSelect={(item) => void open(item)}
+          summary={scores}
+        />
         <div className="flex min-h-[420px] flex-col lg:min-h-0">
           <RunConversation
             item={selected}
@@ -613,8 +668,12 @@ export function CommandCenter() {
             onReplyChange={setReply}
             onSend={() => void send()}
             onStop={() => void stop()}
+            onFinish={() => void finish()}
+            onRate={(stars, note) => void rate(stars, note)}
             sending={busy === "send"}
             stopping={busy === "stop"}
+            finishing={busy === "finish"}
+            savingRating={savingRating}
             slashCommands={conversationCommands}
           />
         </div>

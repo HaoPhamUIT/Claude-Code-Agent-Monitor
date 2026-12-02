@@ -3,7 +3,8 @@
  * @description Pure rules behind the command centre (the home page where you
  * give agents work): which project folders the composer may run in and when it
  * must send you to connect an account first, which account warnings to show,
- * how runs fall into the agent inbox (needs you / working / finished), the
+ * how runs fall into the agent inbox (needs you / working / finished), when a
+ * run can be finished or rated and which rating and score it carries, the
  * trust levels behind the permission modes, ticket keys typed into a prompt,
  * and how a run's stream folds into chat bubbles and tool groups. Kept free of
  * React so each rule is tested on its own.
@@ -20,9 +21,12 @@ import type {
   ProjectItem,
   ProjectsResponse,
   RunHandle,
+  RunOutcome,
   RunProgress,
   RunProvider,
+  RunRating,
   RunStatus,
+  RunTaskScore,
 } from "./api";
 import type { Session } from "./types";
 
@@ -182,6 +186,10 @@ export interface InboxItem {
   endedAt: number | null;
   lastActivity: string | null;
   progress: RunProgress | null;
+  outcome: RunOutcome | null;
+  rating: RunRating | null;
+  score: RunTaskScore | null;
+  finishing: boolean;
   /** The live handle, when the server still tracks the run. */
   handle: RunHandle | null;
 }
@@ -234,7 +242,7 @@ function groupOf(handle: RunHandle): InboxGroup {
   return "working";
 }
 
-function fromHandle(handle: RunHandle): InboxItem {
+function fromHandle(handle: RunHandle, row: DashboardRunHistoryItem | undefined): InboxItem {
   return {
     id: handle.id,
     group: groupOf(handle),
@@ -250,6 +258,10 @@ function fromHandle(handle: RunHandle): InboxItem {
     endedAt: handle.endedAt,
     lastActivity: handle.lastActivity ?? null,
     progress: handle.progress ?? null,
+    outcome: row?.outcome ?? null,
+    rating: row?.rating ?? null,
+    score: row?.score ?? null,
+    finishing: handle.finishing === true,
     handle,
   };
 }
@@ -271,6 +283,10 @@ function fromHistory(row: DashboardRunHistoryItem): InboxItem {
     endedAt: row.ended_at ? Date.parse(row.ended_at) : null,
     lastActivity: null,
     progress: null,
+    outcome: row.outcome ?? null,
+    rating: row.rating ?? null,
+    score: row.score ?? null,
+    finishing: false,
     handle: null,
   };
 }
@@ -290,8 +306,9 @@ export function buildInbox(
   history: DashboardRunHistoryItem[],
   finishedLimit = 8
 ): InboxItem[] {
+  const rows = new Map(history.map((row) => [row.id, row]));
   const byId = new Map<string, InboxItem>();
-  for (const handle of live) byId.set(handle.id, fromHandle(handle));
+  for (const handle of live) byId.set(handle.id, fromHandle(handle, rows.get(handle.id)));
   for (const row of history) {
     if (byId.has(row.id)) continue;
     const item = fromHistory(row);
@@ -306,6 +323,22 @@ export function buildInbox(
     ...section("working"),
     ...section("finished").slice(0, finishedLimit),
   ];
+}
+
+export function canFinish(item: InboxItem): boolean {
+  return item.provider === "claude" && item.mode === "conversation" && item.group === "needsYou";
+}
+
+export function canRate(item: InboxItem): boolean {
+  return item.group === "finished";
+}
+
+export function withRatedRun(
+  history: DashboardRunHistoryItem[],
+  rated: DashboardRunHistoryItem
+): DashboardRunHistoryItem[] {
+  if (!history.some((row) => row.id === rated.id)) return [rated, ...history];
+  return history.map((row) => (row.id === rated.id ? rated : row));
 }
 
 // ── Ticket keys ──────────────────────────────────────────────────────────────

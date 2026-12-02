@@ -5,7 +5,9 @@
  * copy the terminal resume command, open the session), its TodoWrite progress,
  * the chat with each run of tool calls folded into one expandable line, and a
  * reply box. Replying to a live conversation sends a follow-up; replying to a
- * finished one resumes its session. Codex runs keep the Run page's renderer.
+ * finished one resumes its session. A Claude conversation that waits for you
+ * offers Finish instead of Stop, and a run that has ended shows the rating
+ * strip above the reply box. Codex runs keep the Run page's renderer.
  *
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -13,8 +15,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
-import { ArrowUp, ChevronRight, Copy, ExternalLink, MessageSquareText, Square } from "lucide-react";
 import {
+  ArrowUp,
+  Check,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  MessageSquareText,
+  Square,
+} from "lucide-react";
+import {
+  canFinish,
+  canRate,
   chatItems,
   resumeCommand,
   toolTally,
@@ -22,6 +34,7 @@ import {
   type ChatItem,
   type InboxItem,
 } from "../../lib/commandCenter";
+import { RunRating } from "./RunRating";
 import { announceAction } from "../../lib/appEvents";
 import { pathBasename, timeAgo } from "../../lib/format";
 import { MarkdownContent } from "../conversation/MarkdownContent";
@@ -35,8 +48,12 @@ export interface RunConversationProps {
   onReplyChange: (text: string) => void;
   onSend: () => void;
   onStop: () => void;
+  onFinish: () => void;
+  onRate: (stars: number, note: string) => void;
   sending: boolean;
   stopping: boolean;
+  finishing: boolean;
+  savingRating: boolean;
   slashCommands: SlashCommand[];
 }
 
@@ -128,16 +145,31 @@ export function RunConversation(props: RunConversationProps) {
           </div>
           <span className="text-xs text-gray-500">{meta.join(" · ")}</span>
         </div>
-        {live && (
+        {canFinish(item) ? (
           <button
             type="button"
-            onClick={props.onStop}
-            disabled={props.stopping}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-gray-400 hover:bg-surface-4 hover:text-gray-200 disabled:opacity-60"
+            onClick={props.onFinish}
+            disabled={props.finishing || item.finishing}
+            title={t("conversation.finishHint")}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 text-[13px] font-semibold text-emerald-400 hover:bg-emerald-500/25 disabled:opacity-60"
           >
-            <Square className="w-3.5 h-3.5" aria-hidden />
-            {props.stopping ? t("conversation.stopping") : t("conversation.stop")}
+            <Check className="w-3.5 h-3.5" aria-hidden />
+            {props.finishing || item.finishing
+              ? t("conversation.finishing")
+              : t("conversation.finish")}
           </button>
+        ) : (
+          live && (
+            <button
+              type="button"
+              onClick={props.onStop}
+              disabled={props.stopping}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-gray-400 hover:bg-surface-4 hover:text-gray-200 disabled:opacity-60"
+            >
+              <Square className="w-3.5 h-3.5" aria-hidden />
+              {props.stopping ? t("conversation.stopping") : t("conversation.stop")}
+            </button>
+          )
         )}
         {item.sessionId && (
           <>
@@ -178,6 +210,17 @@ export function RunConversation(props: RunConversationProps) {
           items.map((chat, i) => <ChatRow key={i} item={chat} />)
         )}
       </div>
+
+      {canRate(item) && (
+        <RunRating
+          key={`${item.id}:${item.rating?.ratedAt ?? ""}`}
+          outcome={item.outcome}
+          rating={item.rating}
+          score={item.score}
+          saving={props.savingRating}
+          onRate={props.onRate}
+        />
+      )}
 
       <div className="border-t border-border px-4 py-3">
         {canReply ? (

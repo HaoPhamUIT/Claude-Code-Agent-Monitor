@@ -81,6 +81,10 @@
     "step": "paso {{done}}/{{total}}",
     "waitingReply": "Esperando tu respuesta",
     "thinking": "Pensando…",
+    "unrated": "Sin valorar",
+    "scored": "Puntuación {{value}} · {{stars}}★",
+    "average": "Media {{score}} · {{rated}} valoradas",
+    "averageHint": "Puntuación media de las tareas de los últimos {{days}} días: {{rated}} valoradas, {{unrated}} sin valorar",
     "status": {
       "spawning": "Iniciando",
       "running": "En ejecución",
@@ -99,6 +103,9 @@
     "started": "iniciado {{ago}}",
     "stop": "Detener",
     "stopping": "Deteniendo…",
+    "finish": "Terminar",
+    "finishing": "Terminando…",
+    "finishHint": "Termina esta conversación para valorar el resultado",
     "copyResume": "Copiar comando de terminal",
     "copied": "Copiado: {{command}}",
     "viewSession": "Ver sesión",
@@ -110,6 +117,28 @@
     "resumePlaceholder": "Continuar esta conversación",
     "cannotContinue": "Esta ejecución no tiene una sesión que continuar.",
     "send": "Enviar"
+  },
+  "rating": {
+    "title": "¿Qué tal lo hizo el agente?",
+    "starLabel": "{{n}} de 5 estrellas",
+    "notePlaceholder": "¿Qué estuvo bien o qué faltó? (opcional)",
+    "noteLabel": "Nota de la valoración",
+    "save": "Guardar valoración",
+    "saving": "Guardando…",
+    "change": "Cambiar valoración",
+    "cancel": "Cancelar",
+    "score": "Puntuación {{value}}/100",
+    "base": "{{stars}}★ → {{base}}",
+    "turns": "Turnos: {{n}}",
+    "tokens": "{{tokens}} tokens",
+    "tokensUnknown": "Tokens sin medir",
+    "run": {
+      "clean": "Se ejecutó sin problemas",
+      "recovered": "Tuvo errores y se recuperó",
+      "unfinished": "Terminó con un error o a medias",
+      "unknown": "Sin registro de ejecución"
+    },
+    "formula": "Puntuación v1: 1★ 0 · 2★ 25 · 3★ 50 · 4★ 75 · 5★ 100. Los errores restan un 10–20 %; más de 300K tokens resta un 10 % y más de 1M, un 20 %."
   },
   "monitor": {
     "title": "Monitorización",
@@ -124,6 +153,8 @@
     "startFailed": "No se pudo iniciar el agente: {{message}}",
     "sendFailed": "No se pudo enviar: {{message}}",
     "stopFailed": "No se pudo detener el agente: {{message}}",
+    "finishFailed": "No se pudo terminar el agente: {{message}}",
+    "rateFailed": "No se pudo guardar la valoración: {{message}}",
     "loadFailed": "No se pudo cargar la conversación: {{message}}",
     "dismiss": "Cerrar"
   }

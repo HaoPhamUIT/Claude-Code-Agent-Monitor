@@ -81,6 +81,10 @@
     "step": "step {{done}}/{{total}}",
     "waitingReply": "Waiting for your reply",
     "thinking": "Thinking…",
+    "unrated": "Not rated",
+    "scored": "Score {{value}} · {{stars}}★",
+    "average": "Avg score {{score}} · {{rated}} rated",
+    "averageHint": "Average task score of runs from the last {{days}} days: {{rated}} rated, {{unrated}} not rated yet",
     "status": {
       "spawning": "Starting",
       "running": "Running",
@@ -99,6 +103,9 @@
     "started": "started {{ago}}",
     "stop": "Stop",
     "stopping": "Stopping…",
+    "finish": "Finish",
+    "finishing": "Finishing…",
+    "finishHint": "End this conversation so you can rate the result",
     "copyResume": "Copy terminal command",
     "copied": "Copied: {{command}}",
     "viewSession": "View session",
@@ -110,6 +117,28 @@
     "resumePlaceholder": "Continue this conversation",
     "cannotContinue": "This run has no session to continue.",
     "send": "Send"
+  },
+  "rating": {
+    "title": "How did the agent do?",
+    "starLabel": "{{n}} of 5 stars",
+    "notePlaceholder": "What was good or missing? (optional)",
+    "noteLabel": "Note on the rating",
+    "save": "Save rating",
+    "saving": "Saving…",
+    "change": "Change rating",
+    "cancel": "Cancel",
+    "score": "Score {{value}}/100",
+    "base": "{{stars}}★ → {{base}}",
+    "turns": "Turns: {{n}}",
+    "tokens": "{{tokens}} tokens",
+    "tokensUnknown": "Tokens not measured",
+    "run": {
+      "clean": "Ran cleanly",
+      "recovered": "Hit errors, then recovered",
+      "unfinished": "Ended on an error or mid-step",
+      "unknown": "No run record"
+    },
+    "formula": "Score v1: 1★ 0 · 2★ 25 · 3★ 50 · 4★ 75 · 5★ 100. Errors take off 10–20%; more than 300K tokens takes off 10%, more than 1M 20%."
   },
   "monitor": {
     "title": "Monitoring",
@@ -124,6 +153,8 @@
     "startFailed": "Could not start the agent: {{message}}",
     "sendFailed": "Could not send: {{message}}",
     "stopFailed": "Could not stop the agent: {{message}}",
+    "finishFailed": "Could not finish the agent: {{message}}",
+    "rateFailed": "Could not save the rating: {{message}}",
     "loadFailed": "Could not load the conversation: {{message}}",
     "dismiss": "Dismiss"
   }

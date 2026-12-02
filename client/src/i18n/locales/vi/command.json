@@ -81,6 +81,10 @@
     "step": "bước {{done}}/{{total}}",
     "waitingReply": "Đang chờ bạn trả lời",
     "thinking": "Đang suy nghĩ…",
+    "unrated": "Chưa chấm",
+    "scored": "Điểm {{value}} · {{stars}}★",
+    "average": "Điểm TB {{score}} · {{rated}} đã chấm",
+    "averageHint": "Điểm trung bình của các task trong {{days}} ngày qua: {{rated}} đã chấm, {{unrated}} chưa chấm",
     "status": {
       "spawning": "Đang khởi chạy",
       "running": "Đang chạy",
@@ -99,6 +103,9 @@
     "started": "bắt đầu {{ago}}",
     "stop": "Dừng",
     "stopping": "Đang dừng…",
+    "finish": "Kết thúc",
+    "finishing": "Đang kết thúc…",
+    "finishHint": "Kết thúc cuộc trò chuyện này để chấm kết quả",
     "copyResume": "Chép lệnh mở ở terminal",
     "copied": "Đã chép: {{command}}",
     "viewSession": "Xem phiên",
@@ -110,6 +117,28 @@
     "resumePlaceholder": "Tiếp tục cuộc trò chuyện này",
     "cannotContinue": "Lượt chạy này không có phiên để tiếp tục.",
     "send": "Gửi"
+  },
+  "rating": {
+    "title": "Agent làm việc này thế nào?",
+    "starLabel": "{{n}} trên 5 sao",
+    "notePlaceholder": "Điều gì tốt hoặc còn thiếu? (không bắt buộc)",
+    "noteLabel": "Ghi chú cho đánh giá",
+    "save": "Lưu đánh giá",
+    "saving": "Đang lưu…",
+    "change": "Sửa đánh giá",
+    "cancel": "Huỷ",
+    "score": "Điểm {{value}}/100",
+    "base": "{{stars}}★ → {{base}}",
+    "turns": "Số lượt: {{n}}",
+    "tokens": "{{tokens}} token",
+    "tokensUnknown": "Không đo được token",
+    "run": {
+      "clean": "Chạy trơn tru",
+      "recovered": "Có lỗi nhưng đã xử lý",
+      "unfinished": "Kết thúc khi đang lỗi hoặc dở dang",
+      "unknown": "Không có dữ liệu chạy"
+    },
+    "formula": "Điểm v1: 1★ 0 · 2★ 25 · 3★ 50 · 4★ 75 · 5★ 100. Lỗi trừ 10–20%; trên 300K token trừ 10%, trên 1M trừ 20%."
   },
   "monitor": {
     "title": "Giám sát",
@@ -124,6 +153,8 @@
     "startFailed": "Không khởi chạy được agent: {{message}}",
     "sendFailed": "Không gửi được: {{message}}",
     "stopFailed": "Không dừng được agent: {{message}}",
+    "finishFailed": "Không kết thúc được agent: {{message}}",
+    "rateFailed": "Không lưu được đánh giá: {{message}}",
     "loadFailed": "Không tải được cuộc trò chuyện: {{message}}",
     "dismiss": "Đóng"
   }

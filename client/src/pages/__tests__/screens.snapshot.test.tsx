@@ -668,6 +668,18 @@ vi.mock("../../lib/api", async (importOriginal) => {
         get: r({ id: "run-1", status: "running", messages: [], envelopes: [] }),
         send: r({ messageId: "m-1" }),
         kill: r({ ok: true }),
+        finish: r({ id: "run-1", status: "running", finishing: true }),
+        rate: r({ id: "run-1" }),
+        scores: r({
+          days: 30,
+          since: "2026-11-02T00:00:00.000Z",
+          formula: "v1",
+          rated: 0,
+          unrated: 0,
+          averageScore: null,
+          averageStars: null,
+          starCounts: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+        }),
       },
       connections: {
         list: r({

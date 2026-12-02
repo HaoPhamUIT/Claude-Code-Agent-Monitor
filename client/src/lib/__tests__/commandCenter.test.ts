@@ -2,8 +2,10 @@
  * @file Tests for the command centre rules: the place picker only offers
  * fetched project folders and blocks until the catalog's account is signed in,
  * account warnings skip the blocking one and dismissed ones, runs fall into the
- * right inbox section, ticket keys are found without standards like UTF-8, and
- * a run's stream folds into chat bubbles and tool groups.
+ * right inbox section and keep their rating and score, only a waiting Claude
+ * conversation can be finished and only an ended run rated, ticket keys are
+ * found without standards like UTF-8, and a run's stream folds into chat
+ * bubbles and tool groups.
  *
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -20,6 +22,8 @@ import type {
 import type { Session } from "../types";
 import {
   buildInbox,
+  canFinish,
+  canRate,
   chatItems,
   connectionWarnings,
   freeChoices,
@@ -31,6 +35,7 @@ import {
   ticketKeys,
   toolTally,
   trustFromPermission,
+  withRatedRun,
   workspaceGate,
 } from "../commandCenter";
 
@@ -255,6 +260,61 @@ describe("buildInbox", () => {
     );
     const items = buildInbox([], rows, 3);
     expect(items.map((i) => i.id)).toEqual(["r11", "r10", "r9"]);
+  });
+
+  it("keeps the rating and score of a run whose ended handle is still tracked", () => {
+    const rating = { stars: 4, note: null, ratedAt: "2026-12-02T09:00:00.000Z" };
+    const score = {
+      formula: "v1",
+      value: 68,
+      base: 75,
+      run: "clean" as const,
+      runPenalty: 0,
+      tokens: "medium" as const,
+      tokenPenalty: 10,
+    };
+    const items = buildInbox(
+      [handle({ id: "done", status: "completed", endedAt: 5_000 })],
+      [historyRow({ id: "done", rating, score })]
+    );
+    expect(items[0]?.handle).not.toBeNull();
+    expect(items[0]?.rating).toEqual(rating);
+    expect(items[0]?.score?.value).toBe(68);
+  });
+});
+
+describe("finishing and rating", () => {
+  it("offers Finish only on a Claude conversation that waits for you", () => {
+    const [waiting] = buildInbox([handle({ turnState: "waiting" })], []);
+    const [working] = buildInbox([handle()], []);
+    const [codex] = buildInbox([handle({ provider: "codex", turnState: "waiting" })], []);
+    expect(canFinish(waiting!)).toBe(true);
+    expect(canFinish(working!)).toBe(false);
+    expect(canFinish(codex!)).toBe(false);
+    const [finishing] = buildInbox([handle({ turnState: "waiting", finishing: true })], []);
+    expect(finishing?.finishing).toBe(true);
+  });
+
+  it("lets a run be rated only once it has ended", () => {
+    const [live] = buildInbox([handle({ turnState: "waiting" })], []);
+    const [ended] = buildInbox([], [historyRow({ status: "killed" })]);
+    expect(canRate(live!)).toBe(false);
+    expect(canRate(ended!)).toBe(true);
+    expect(ended?.rating).toBeNull();
+    expect(ended?.score).toBeNull();
+  });
+
+  it("swaps a rated run into the history, or adds it when missing", () => {
+    const rated = historyRow({
+      id: "b",
+      rating: { stars: 5, note: "great", ratedAt: "2026-12-02T09:00:00.000Z" },
+    });
+    const history = [historyRow({ id: "a" }), historyRow({ id: "b" })];
+    expect(withRatedRun(history, rated).map((r) => [r.id, r.rating?.stars ?? null])).toEqual([
+      ["a", null],
+      ["b", 5],
+    ]);
+    expect(withRatedRun([historyRow({ id: "a" })], rated).map((r) => r.id)).toEqual(["b", "a"]);
   });
 });
 

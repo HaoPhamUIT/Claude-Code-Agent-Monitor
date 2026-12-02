@@ -5,7 +5,9 @@
  * project catalog needs is signed out; only fetched projects with a folder are
  * offered and a run starts in that folder with the chosen trust level; other
  * signed-out accounts get a warning that "Later" puts off; full access asks
- * first; and a waiting conversation opens with a reply box that sends to it.
+ * first; a waiting conversation opens with a reply box that sends to it and
+ * offers Finish instead of Stop; and a finished run can be rated with stars,
+ * after which its score and the 30-day average show.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -32,6 +34,9 @@ const runMocks = vi.hoisted(() => ({
   get: vi.fn(),
   send: vi.fn(),
   kill: vi.fn(),
+  finish: vi.fn(),
+  rate: vi.fn(),
+  scores: vi.fn(),
 }));
 const connectionMocks = vi.hoisted(() => ({ list: vi.fn(), status: vi.fn(), job: vi.fn() }));
 const projectMocks = vi.hoisted(() => ({ list: vi.fn(), job: vi.fn() }));
@@ -185,6 +190,16 @@ beforeEach(async () => {
   runMocks.models.mockResolvedValue({ provider: "claude", dynamic: false, source: "", items: [] });
   runMocks.binary.mockResolvedValue({ found: true, path: "/usr/bin/claude", provider: "claude" });
   runMocks.files.mockResolvedValue({ items: [] });
+  runMocks.scores.mockResolvedValue({
+    days: 30,
+    since: "2026-11-02T00:00:00.000Z",
+    formula: "v1",
+    rated: 0,
+    unrated: 0,
+    averageScore: null,
+    averageStars: null,
+    starCounts: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+  });
   connectionMocks.job.mockReturnValue(new Promise(() => {}));
   projectMocks.job.mockReturnValue(new Promise(() => {}));
 });
@@ -303,6 +318,110 @@ describe("CommandCenter", () => {
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
     });
     expect(runMocks.send).toHaveBeenCalledWith("run-9", "Yes, migration first", "claude");
+  });
+
+  it("offers Finish instead of Stop while a conversation waits for you", async () => {
+    setAccounts(true, true);
+    const waiting = handle({ turnState: "waiting" });
+    runMocks.list.mockResolvedValue({ items: [waiting], maxConcurrent: 10, activeCount: 1 });
+    runMocks.get.mockResolvedValue({ ...waiting, envelopes: [] });
+    runMocks.finish.mockResolvedValue({ ...waiting, finishing: true });
+    await renderPage();
+
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    });
+    expect(runMocks.finish).toHaveBeenCalledWith("run-9");
+  });
+
+  it("rates a finished run and then shows its score and the 30-day average", async () => {
+    setAccounts(true, true);
+    const ended = {
+      id: "done-1",
+      provider: "claude" as const,
+      session_id: "sess-done",
+      mode: "conversation" as const,
+      cwd: "/home/me/workspace/b2b-web",
+      model: null,
+      permission_mode: "bypassPermissions" as const,
+      sandbox: null,
+      effort: null,
+      resume_session_id: null,
+      prompt_preview: "Write tests for cart",
+      status: "completed" as const,
+      exit_code: 0,
+      started_at: "2026-12-02T08:00:00.000Z",
+      ended_at: "2026-12-02T08:20:00.000Z",
+      isLive: false,
+      outcome: {
+        turns: 3,
+        errorTurns: 0,
+        lastTurnFailed: false,
+        turnOpen: false,
+        tokens: 412_000,
+        tokensApprox: false,
+        health: "clean" as const,
+      },
+      rating: null,
+      score: null,
+    };
+    runMocks.history.mockResolvedValue({ items: [ended] });
+    runMocks.scores.mockResolvedValue({
+      days: 30,
+      since: "2026-11-02T00:00:00.000Z",
+      formula: "v1",
+      rated: 3,
+      unrated: 1,
+      averageScore: 80,
+      averageStars: 4.3,
+      starCounts: { 1: 0, 2: 0, 3: 0, 4: 2, 5: 1 },
+    });
+    const rated = {
+      ...ended,
+      rating: { stars: 4, note: "Good tests", ratedAt: "2026-12-02T08:30:00.000Z" },
+      score: {
+        formula: "v1",
+        value: 68,
+        base: 75,
+        run: "clean" as const,
+        runPenalty: 0,
+        tokens: "medium" as const,
+        tokenPenalty: 10,
+      },
+    };
+    runMocks.rate.mockImplementation(async () => {
+      runMocks.history.mockResolvedValue({ items: [rated] });
+      return rated;
+    });
+    await renderPage();
+
+    expect(screen.getByText("Avg score 80 · 3 rated")).toBeInTheDocument();
+    expect(screen.getByText("Done · Not rated")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Write tests for cart/ }));
+    });
+    await settle();
+
+    expect(screen.getByText("How did the agent do?")).toBeInTheDocument();
+    expect(screen.getByText("Turns: 3 · 412.0K tokens · Ran cleanly")).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: "Save rating" });
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "4 of 5 stars" }));
+    fireEvent.change(screen.getByLabelText("Note on the rating"), {
+      target: { value: " Good tests " },
+    });
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    await settle();
+
+    expect(runMocks.rate).toHaveBeenCalledWith("done-1", 4, "Good tests");
+    expect(screen.getByText("Score 68/100")).toBeInTheDocument();
+    expect(screen.getByText("4★ → 75 · Ran cleanly · 412.0K tokens −10%")).toBeInTheDocument();
+    expect(screen.getByText("Good tests")).toBeInTheDocument();
+    expect(screen.getByText("Done · Score 68 · 4★")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change rating" })).toBeInTheDocument();
   });
 
   it("resumes an earlier session picked with #, in that session's folder", async () => {

@@ -2,8 +2,10 @@
  * @file AgentInbox.tsx
  * @description The command centre's list of dashboard-started agents, in three
  * sections: ones waiting for your reply, ones still working (with their last
- * tool call and TodoWrite step), and recently finished ones. Picking a row
- * opens its conversation beside the list.
+ * tool call and TodoWrite step), and recently finished ones with their task
+ * score or a "not rated" mark. The header shows the average task score of the
+ * last 30 days once something is rated. Picking a row opens its conversation
+ * beside the list.
  *
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -11,6 +13,7 @@
 import { useTranslation } from "react-i18next";
 import { Bot, CircleCheck, MessageSquareText, TriangleAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import type { RunScoreSummary } from "../../lib/api";
 import type { InboxGroup, InboxItem } from "../../lib/commandCenter";
 import { timeAgo } from "../../lib/format";
 
@@ -29,9 +32,10 @@ export interface AgentInboxProps {
   items: InboxItem[];
   selectedId: string | null;
   onSelect: (item: InboxItem) => void;
+  summary?: RunScoreSummary | null;
 }
 
-export function AgentInbox({ items, selectedId, onSelect }: AgentInboxProps) {
+export function AgentInbox({ items, selectedId, onSelect, summary }: AgentInboxProps) {
   const { t } = useTranslation("command");
   return (
     <section
@@ -45,6 +49,18 @@ export function AgentInbox({ items, selectedId, onSelect }: AgentInboxProps) {
         <span className="rounded-full bg-surface-4 px-2 py-0.5 text-[11px] font-bold text-gray-400">
           {items.length}
         </span>
+        {summary && summary.averageScore !== null && (
+          <span
+            className="ml-auto truncate text-[11px] font-semibold text-gray-400"
+            title={t("inbox.averageHint", {
+              days: summary.days,
+              rated: summary.rated,
+              unrated: summary.unrated,
+            })}
+          >
+            {t("inbox.average", { score: summary.averageScore, rated: summary.rated })}
+          </span>
+        )}
       </div>
 
       {items.length === 0 ? (
@@ -111,7 +127,10 @@ function InboxRow({
     detail = item.lastActivity ?? t("inbox.thinking");
     mono = item.lastActivity !== null;
   } else {
-    detail = t(`inbox.status.${item.status}`);
+    const verdict = item.score
+      ? t("inbox.scored", { value: item.score.value, stars: item.rating?.stars ?? 0 })
+      : t("inbox.unrated");
+    detail = `${t(`inbox.status.${item.status}`)} · ${verdict}`;
   }
   const when =
     item.group === "working" && item.progress
