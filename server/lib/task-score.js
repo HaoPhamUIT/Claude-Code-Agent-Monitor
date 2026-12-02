@@ -17,7 +17,7 @@ const STAR_BASE = 25;
 
 function outcomeFromRow(row) {
   if (!row || !row.facts_at) return null;
-  return {
+  const outcome = {
     turns: row.turn_count,
     errorTurns: row.error_turns,
     lastTurnFailed: row.last_turn_failed === 1,
@@ -25,6 +25,7 @@ function outcomeFromRow(row) {
     tokens: typeof row.tokens_used === "number" ? row.tokens_used : null,
     tokensApprox: row.tokens_approx === 1,
   };
+  return { ...outcome, health: runHealth(outcome) };
 }
 
 function ratingFromRow(row) {

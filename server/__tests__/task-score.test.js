@@ -99,6 +99,7 @@ describe("task score v1", () => {
         turnOpen: true,
         tokens: 42,
         tokensApprox: true,
+        health: "unfinished",
       }
     );
     assert.equal(ratingFromRow({ stars: null }), null);

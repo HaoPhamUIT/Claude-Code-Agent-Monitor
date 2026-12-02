@@ -3966,6 +3966,7 @@ components:
         - turnOpen
         - tokens
         - tokensApprox
+        - health
       properties:
         turns:
           type: integer
@@ -3994,6 +3995,15 @@ components:
           type: boolean
           description: 'True when `tokens` is an estimate: a resumed session (the CLI restores earlier totals, so the first turn sets a baseline) or a CLI without `modelUsage`.'
           example: false
+        health:
+          type: string
+          enum:
+            - clean
+            - recovered
+            - unfinished
+            - unknown
+          description: 'How the run went, the same rule the score uses: `unfinished` when the last turn ended in an error or a turn was cut off, `recovered` when an earlier turn errored, `unknown` when no turn finished, else `clean`.'
+          example: clean
     RunRating:
       type: object
       description: The person's rating of a run, given after it ended.
@@ -10954,6 +10964,7 @@ paths:
                       turnOpen: false
                       tokens: 412000
                       tokensApprox: false
+                      health: clean
                     rating:
                       stars: 4
                       note: null

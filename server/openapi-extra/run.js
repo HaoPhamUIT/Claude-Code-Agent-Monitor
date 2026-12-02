@@ -447,7 +447,15 @@ const schemas = {
     type: "object",
     description:
       "Facts the spawner records on every `result` envelope and follow-up of a Claude Code run.",
-    required: ["turns", "errorTurns", "lastTurnFailed", "turnOpen", "tokens", "tokensApprox"],
+    required: [
+      "turns",
+      "errorTurns",
+      "lastTurnFailed",
+      "turnOpen",
+      "tokens",
+      "tokensApprox",
+      "health",
+    ],
     properties: {
       turns: {
         type: "integer",
@@ -484,6 +492,13 @@ const schemas = {
         description:
           "True when `tokens` is an estimate: a resumed session (the CLI restores earlier totals, so the first turn sets a baseline) or a CLI without `modelUsage`.",
         example: false,
+      },
+      health: {
+        type: "string",
+        enum: ["clean", "recovered", "unfinished", "unknown"],
+        description:
+          "How the run went, the same rule the score uses: `unfinished` when the last turn ended in an error or a turn was cut off, `recovered` when an earlier turn errored, `unknown` when no turn finished, else `clean`.",
+        example: "clean",
       },
     },
   },
@@ -1101,6 +1116,7 @@ const paths = {
                       turnOpen: false,
                       tokens: 412000,
                       tokensApprox: false,
+                      health: "clean",
                     },
                     rating: { stars: 4, note: null, ratedAt: "2026-06-25T17:05:00.000Z" },
                     score: {
