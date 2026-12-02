@@ -734,7 +734,7 @@ Because sync runs non-interactively (`ssh -o BatchMode=yes`), the connection mus
 | `POST` | `/api/settings/reinstall-hooks`| Reinstall Claude Code hooks                      |
 | `POST` | `/api/settings/install-hooks` | Install selected Claude Code and/or Codex hook sets; preserves unrelated hook entries |
 | `POST` | `/api/settings/reset-pricing`  | Reset Claude, Cursor, Codex, or all pricing tables to defaults |
-| `GET`  | `/api/settings/export`         | Export all data (sessions, agents, events, token_usage, workflows, dashboard_runs, alert_rules, model_pricing, cursor_model_pricing, gpt_model_pricing) as one versioned JSON attachment |
+| `GET`  | `/api/settings/export`         | Export all data (sessions, agents, events, token_usage, workflows, dashboard_runs, dashboard_run_outcomes, alert_rules, model_pricing, cursor_model_pricing, gpt_model_pricing) as one versioned JSON attachment |
 | `POST` | `/api/settings/import`         | Restore one bundle up to 25 MiB from `/export`. Multipart `file`, or JSON `{ path }` (server reads it). Idempotent + non-destructive: sessions already present are skipped whole |
 | `POST` | `/api/settings/cleanup`        | Abandon stale sessions and purge old data; purged sessions' transcript snapshots are deleted too (`purged_snapshot_files` / `purged_snapshot_bytes`) |
 | `GET`  | `/api/settings/snapshots`      | Transcript snapshot storage per provider (`claude` / `codex` / `cursor`: bytes, transcript compression, Cursor compact/legacy database counts) + the env retention policy |
@@ -797,13 +797,17 @@ Provider-aware HTTP surface for spawning and supervising Claude Code processes a
 
 | Method   | Path                          | Description |
 | -------- | ----------------------------- | ----------- |
-| `GET`    | `/api/run`                    | List handles + `maxConcurrent` + `activeCount`. Each handle carries `turnState` (`working`, or `waiting` once a `result` envelope ends the turn), `lastActivity` (latest tool call, e.g. `Edit src/app.ts`) and `progress` (`{ done, total }` from the latest TodoWrite) for the command centre's agent inbox |
+| `GET`    | `/api/run`                    | List handles + `maxConcurrent` + `activeCount`. Each handle carries `turnState` (`working`, or `waiting` once a `result` envelope ends the turn), `lastActivity` (latest tool call, e.g. `Edit src/app.ts`) and `progress` (`{ done, total }` from the latest TodoWrite) for the command centre's agent inbox; `finishing` is true while a finished conversation winds down |
 | `GET`    | `/api/run/binary?provider=…`  | Probe whether `claude` or `codex` is on `PATH` |
 | `GET`    | `/api/run/models?provider=…`  | Signed-in dynamic Codex model catalog; Claude aliases plus locally observed models |
 | `GET`    | `/api/run/cwds`               | Suggested cwds (dashboard, home, recent from sessions) |
 | `GET`    | `/api/run/files?cwd=…&q=…`    | Fuzzy file search inside the canonicalized `cwd` for the Run page's `@`-file autocomplete. Skips `node_modules`, `.git`, `dist`, `build`, `.next`, `.cache`, `coverage`, `vendor`, etc. Cwd is required and must exist; results are capped and ranked by basename match |
+| `GET`    | `/api/run/history`            | Persisted runs, newest first (`?limit=`, default 50). Each item carries `isLive`, `outcome` (turns, error turns, whether the last turn failed or was cut off, tokens used, and `health`: `clean` / `recovered` / `unfinished` / `unknown`), `rating` (`{ stars, note, ratedAt }`) and `score` (task score v1, `null` until rated) |
+| `GET`    | `/api/run/scores`             | Task score summary of the runs started in the last `?days=` days (default 30, 1–365) that have ended |
 | `POST`   | `/api/run`                    | Spawn. Body: `{ provider?: "claude"\|"codex", prompt, mode?, cwd?, model?, permissionMode?, sandbox?, resumeSessionId?, effort? }`. Claude supports headless or stream-json conversation. Codex always starts/resumes a native interactive app-server thread, with `permissionMode` as its approval policy (`untrusted`/`on-request`/`never`) and `sandbox` as `read-only`/`workspace-write`/`danger-full-access`. `effort` maps to the provider's native reasoning setting. Concurrency is effectively uncapped by default (ceiling 10000, override with `RUN_MAX_CONCURRENT`) |
 | `POST`   | `/api/run/:id/message`        | Send follow-up turn. Body: `{ text, provider? }` |
+| `POST`   | `/api/run/:id/finish`         | End a waiting Claude conversation by closing stdin; recorded as `completed` (SIGTERM after 15 s). `409` while a turn is running, `400` for Codex or headless runs |
+| `POST`   | `/api/run/:id/rating`         | Rate an ended run. Body: `{ stars: 1–5, note? }`; replaces an earlier rating. Task score v1: the base is `(stars − 1) × 25`; errors or a cut-off run take off 10–20%, and more than 300K / 1M tokens 10% / 20%. Facts and ratings live in `dashboard_run_outcomes` (`lib/dashboard-runs.js`), the formula in `lib/task-score.js` |
 | `GET`    | `/api/run/:id`                | Handle state. `?envelopes=1` includes the in-memory envelope log for re-attach |
 | `DELETE` | `/api/run/:id`                | Stop (SIGTERM → SIGKILL after 5 s) |
 

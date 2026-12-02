@@ -1559,8 +1559,12 @@ GET    /api/run/models?provider=…     Dynamic provider model choices
 GET    /api/run/cwds                  Suggested cwds (dashboard, home, recent)
 GET    /api/run/files?cwd=&q=         Fuzzy file search inside cwd for the @-file autocomplete
                                        (skips node_modules, .git, dist, build, .next, .cache, coverage, vendor)
+GET    /api/run/history[?limit=50]    Persisted runs, newest first, each with isLive, outcome, rating and score
+GET    /api/run/scores[?days=30]      Task score summary of the runs started in the last N days that have ended
 POST   /api/run                       Spawn — Body: { provider?, prompt, mode?, cwd?, model?, permissionMode?, sandbox?, resumeSessionId?, effort? }
 POST   /api/run/:id/message           Send follow-up turn — Body: { text, provider? }
+POST   /api/run/:id/finish            End a waiting Claude conversation; it is recorded as completed
+POST   /api/run/:id/rating            Rate a run that has ended — Body: { stars: 1–5, note? }
 GET    /api/run/:id[?envelopes=1]     Handle state; ?envelopes=1 includes the in-memory envelope log
 DELETE /api/run/:id                   Stop (SIGTERM → SIGKILL after 5 s)
 ```
@@ -1568,6 +1572,50 @@ DELETE /api/run/:id                   Stop (SIGTERM → SIGKILL after 5 s)
 `provider` defaults to `"claude"`. Claude keeps `"headless"` (single-shot, prompt in argv via `-p`) and `"conversation"` modes, including `resumeSessionId` support. Codex always uses a real multi-turn app-server thread; its `permissionMode` is an approval policy (`"untrusted"`, `"on-request"`, or `"never"`) and its `sandbox` is `"read-only"`, `"workspace-write"`, or `"danger-full-access"`. Codex's model list is retrieved from the signed-in local app server, while Claude returns its supported aliases plus locally observed models because the Claude CLI has no model-list command. `run_stream` carries parsed Claude stream-json envelopes or normalized Codex app-server events; `run_status` and `run_input_ack` cover both providers. Concurrency is effectively uncapped (default ceiling 10000, override with `RUN_MAX_CONCURRENT`) — the ceiling exists only to prevent fork-bomb footguns from a buggy client.
 
 Every handle also summarises where its conversation stands, so a list can show it without replaying the stream: `turnState` is `"working"` while a turn runs and `"waiting"` once a `result` envelope ends it and the conversation waits for the user (a follow-up sets it back to `"working"`); `lastActivity` is the latest tool call as one line, such as `Edit src/app.ts` (at most 160 characters); `progress` is `{ done, total }` from the latest TodoWrite call. Codex runs report `turnState` from whether a turn is open and `null` for the other two. The command centre's agent inbox reads these fields.
+
+#### Finishing and rating runs
+
+`POST /api/run/:id/finish` ends a Claude conversation run whose turn has ended (`turnState: "waiting"`). It closes the process's stdin, `claude` exits on its own, and the run is recorded as `completed` rather than `killed`; if the process is still there 15 s later it gets SIGTERM and still counts as completed. While it winds down the handle reports `finishing: true`. Errors: `409 EWORKING` while a turn is still running (stop it instead), `409 ENOTRUNNING` once the run has ended, `400 EWRONGMODE` for a headless run, `400 EUNSUPPORTED` for a Codex run, `404 ENOTFOUND` for an unknown id.
+
+`POST /api/run/:id/rating` stores the person's rating of a run that has ended (`completed`, `error`, `killed` or `abandoned`):
+
+```json
+{ "stars": 4, "note": "Fixed the filter, missed one test" }
+```
+
+`stars` is a whole number from 1 to 5; `note` is optional, trimmed, and at most 2000 characters. Posting again replaces the rating. The response is the run's history item. Errors: `400 EBADRATING` for a bad body, `404 ENOTFOUND` for an unknown run, `409 ERUNNING` while the run is live (finish or stop it first).
+
+Every `GET /api/run/history` item carries three more fields:
+
+- `outcome` — how the run went, recorded when a turn starts and from the `result` envelope that ends it: `{ turns, errorTurns, lastTurnFailed, turnOpen, tokens, tokensApprox, health }`. `tokens` counts the input, output and cache-write tokens the run used (cache reads are left out); `tokensApprox` is true when that is an estimate, as for a resumed run. `health` is `clean`, `recovered` (a turn ended in an error but the last one did not), `unfinished` (the last turn failed, or the run was stopped mid-turn) or `unknown`. `null` for Codex runs and runs from before ratings existed.
+- `rating` — `{ stars, note, ratedAt }`, or `null` until rated.
+- `score` — task score v1, or `null` until rated:
+
+| Field | Rule |
+| --- | --- |
+| `base` | `(stars − 1) × 25`: 1★ 0, 2★ 25, 3★ 50, 4★ 75, 5★ 100 |
+| `run` / `runPenalty` | Percent taken off for `health`: `clean` 0, `recovered` 10, `unfinished` 20, `unknown` 0 |
+| `tokens` / `tokenPenalty` | Percent taken off for token use: `low` (up to 300,000) 0, `medium` (up to 1,000,000) 10, `high` 20, `unknown` 0 |
+| `value` | `round(base × (100 − runPenalty − tokenPenalty) / 100)` |
+
+For example, 4★ on a clean run that used 412,000 tokens scores `round(75 × 0.9) = 68`. The two token limits sit near the 70th and 85th percentile of the token use of a sample of local Claude sessions and are constants in `server/lib/task-score.js`. The score is computed when it is read, never stored; `formula: "v1"` names the rules used.
+
+`GET /api/run/scores?days=30` totals the runs started in the last `days` days (default 30, clamped to 1–365) that have ended:
+
+```json
+{
+  "days": 30,
+  "since": "2026-11-02T08:00:00.000Z",
+  "formula": "v1",
+  "rated": 3,
+  "unrated": 1,
+  "averageScore": 58,
+  "averageStars": 3.7,
+  "starCounts": { "1": 0, "2": 1, "3": 0, "4": 1, "5": 1 }
+}
+```
+
+`averageScore` and `averageStars` are `null` while nothing is rated.
 
 Spawned `claude` processes fire the dashboard's hooks like any other CLI session, so they show up in `/api/sessions`, the analytics, the Kanban board, and the Workflows page automatically — the Run page itself just owns the live streaming UX.
 

@@ -313,7 +313,7 @@ Dashboard 覆盖完整的本地 Agent 生命周期。详细运行契约仍见相
 | 功能 | 摘要 |
 | --- | --- |
 | **任务进度** | 汇总 Claude 任务工具、旧版 `TodoWrite` 与 Codex `update_plan` 的按归属进度。卡片和表格行显示紧凑预览；会话详情增加状态分段、当前工作、归属信息和每页 10 行的分页。新的顶层工作会清除陈旧的未完成状态，已完成历史仍保留。 |
-| **指挥中心** | 首页（`/`）把给 Agent 派活放在监控之前。一个大的任务框支持 `/` skill 和 `@` 文件补全、Jira 工单编号标签、选择运行所在的项目或文件夹、三档信任级别（只读、编辑文件、完全访问；默认为完全访问，从较低级别切回时会先确认）以及模型；运行以对话模式启动。输入 `#` 会列出可选项目中之前的 Claude 会话，选中后会在该会话自己的文件夹中继续。当 `DASHBOARD_CONNECTIONS_FILE` 中配置了项目目录时，只提供报告了文件夹的已拉取项目，并且在目录所需账户登录且已拉取项目之前，运行按钮保持禁用并链接到账户页面；其他未登录的账户会显示可暂缓的提醒。下方的 Agent 收件箱把 dashboard 发起的运行分为“需要你”“进行中”和“已结束”，旁边是所选运行的对话和回复框；一行监控摘要链接到位于 `/monitor` 的完整 dashboard。 |
+| **指挥中心** | 首页（`/`）把给 Agent 派活放在监控之前。一个大的任务框支持 `/` skill 和 `@` 文件补全、Jira 工单编号标签、选择运行所在的项目或文件夹、三档信任级别（只读、编辑文件、完全访问；默认为完全访问，从较低级别切回时会先确认）以及模型；运行以对话模式启动。输入 `#` 会列出可选项目中之前的 Claude 会话，选中后会在该会话自己的文件夹中继续。当 `DASHBOARD_CONNECTIONS_FILE` 中配置了项目目录时，只提供报告了文件夹的已拉取项目，并且在目录所需账户登录且已拉取项目之前，运行按钮保持禁用并链接到账户页面；其他未登录的账户会显示可暂缓的提醒。下方的 Agent 收件箱把 dashboard 发起的运行分为“需要你”“进行中”和“已结束”，旁边是所选运行的对话和回复框；一行监控摘要链接到位于 `/monitor` 的完整 dashboard。**结束** 会结束一个正在等你的对话；已结束的运行会询问 Agent 完成得怎么样：1–5 星加可选备注会给出满分 100 的任务得分（星级决定基础分；出错或中途中断、以及大量 token 消耗各最多扣 20%），并显示得分是怎么算出来的，收件箱标题显示最近 30 天的平均分。 |
 | **Dashboard** | 持久化的 **Monitor** 和 **Health** 标签页汇总 Agent 总量、活跃层级、最近活动、加权的成功率/缓存/错误/堆内存健康度，以及存储、工具、模型、Subagent 效能和压缩指标。Health 每 5 秒从 `/api/settings/info` 和 `/api/workflows` 刷新。 |
 | **Kanban 看板** | Agent 列覆盖 Working、Waiting、Completed 和 Error，会话列另含 Active 和 Abandoned。卡片每次显示 10 张，仅订阅当前 WebSocket 视图，保留完整标题，并说明权限输入、回合完成、提示符空闲或中断等等待原因。 |
 | **会话** | 可搜索、可筛选、服务端分页的历史记录，费用仅按可见页计算，并包含临时的内存 Codex 启动行。提供方选择器可进一步筛选 Claude Code、Cursor 或 Codex，同时遵循引导页或 Settings 中选择的产品范围。搜索以 300 ms 防抖匹配 `id`、`name` 和 `cwd`。名称依次取显式标题、AI 标题和首条有意义的用户提示。只有导入元数据能够证明当前名称由 CCAM 管理时，Cursor 原生生成标题才会替换临时的首条提示回退名；手动名称和归属不明确的旧名称保持不变。 |
@@ -1265,13 +1265,17 @@ npm run monitoring:verify
 
 | 方法 | 路径 | 描述 |
 | --- | --- | --- |
-| `GET` | `/api/run` | 列出所有内存运行句柄，包括正在运行和最近完成的句柄，并返回 `maxConcurrent` 和 `activeCount`。每个句柄带有 `turnState`（`working`，或在 `result` 信封结束本轮后为 `waiting`）、`lastActivity`（最近一次工具调用，例如 `Edit src/app.ts`）和 `progress`（来自最近一次 TodoWrite 的 `{ done, total }`），供指挥中心的 Agent 收件箱读取 |
+| `GET` | `/api/run` | 列出所有内存运行句柄，包括正在运行和最近完成的句柄，并返回 `maxConcurrent` 和 `activeCount`。每个句柄带有 `turnState`（`working`，或在 `result` 信封结束本轮后为 `waiting`）、`lastActivity`（最近一次工具调用，例如 `Edit src/app.ts`）和 `progress`（来自最近一次 TodoWrite 的 `{ done, total }`），供指挥中心的 Agent 收件箱读取；对话正在结束时 `finishing` 为 true |
 | `GET` | `/api/run/binary` | 检查 `claude` 是否在 `PATH` 中及其位置，供 UI 在启动前显示明确错误 |
 | `GET` | `/api/run/cwds` | 建议工作目录，包括 Dashboard Server cwd、`$HOME` 和 Sessions 表中的最近 cwd |
 | `GET` | `/api/run/files?cwd=…&q=…` | 在 `cwd` 内模糊搜索 Run 页面 `@` 文件自动补全。跳过 `node_modules`、`.git`、`dist`、`build`、`.next`、`.cache`、`coverage` 等目录；结果有上限并按文件名匹配排序 |
+| `GET` | `/api/run/history` | 持久化的运行记录，最新的在前（`?limit=`，默认 50）。每项带有 `isLive`、`outcome`（轮次、出错轮次、最后一轮是否失败或被中断、使用的 token，以及 `health`：`clean` / `recovered` / `unfinished` / `unknown`）、`rating`（`{ stars, note, ratedAt }`）和 `score`（任务得分 v1，评分前为 `null`） |
+| `GET` | `/api/run/scores` | 最近 `?days=` 天（默认 30，1–365）内启动且已结束的运行的任务得分汇总：`rated`、`unrated`、`averageScore`、`averageStars`、`starCounts` |
 | `POST` | `/api/run` | 启动新运行。Body：`{ prompt, mode: "headless"\|"conversation", cwd?, model?, permissionMode?, resumeSessionId?, effort? }`。Headless 通过 `-p` 将提示放入 argv 并关闭 stdin；Conversation 通过 stream-json Envelope 写入 stdin 并保持打开。`resumeSessionId` 仅用于 Conversation，添加 `--resume <id>`；设置后 `prompt` 可为空。`effort`（`low` / `medium` / `high`）映射到 `--effort`。始终传入 `--output-format stream-json --verbose --include-partial-messages`。并发默认安全上限为 10000，可用 `RUN_MAX_CONCURRENT` 覆盖 |
 | `GET` | `/api/run/:id` | 当前句柄状态；`?envelopes=1` 包含内存 Envelope 日志，供 UI 重新连接时回放 |
 | `POST` | `/api/run/:id/message` | 向运行中的 Conversation 发送后续回合。Body：`{ text }` |
+| `POST` | `/api/run/:id/finish` | 结束一个正在等你的 Claude 对话（`turnState: "waiting"`）：关闭 stdin，让 `claude` 自行退出，运行记为 `completed`（15 s 后发送 SIGTERM）。本轮仍在进行时返回 `409` |
+| `POST` | `/api/run/:id/rating` | 为已结束的运行评分。Body：`{ stars: 1–5, note? }`（备注最多 2000 个字符）；再次提交会替换原评分。任务得分 v1：基础分为 `(stars − 1) × 25`；出错或中途中断扣 10–20%，超过 300K / 1M token 扣 10% / 20%。运行仍在进行时返回 `409` |
 | `DELETE` | `/api/run/:id` | 停止运行。先发送 SIGTERM，5 s 后升级为 SIGKILL |
 
 输出通过现有 Dashboard WebSocket 发送三种消息：`run_stream`、`run_status` 和 `run_input_ack`。Config Explorer 还订阅 `server/lib/cc-watcher.js` 和成功 PUT/DELETE 后的 `cc_config_changed`。Sessions 列表和 Session Detail 页面轮询 `/api/run` 并监听 `run_status`，为正在进行的 Run 显示可点击的 **▶ Run** 标记并链接回 `/run`。

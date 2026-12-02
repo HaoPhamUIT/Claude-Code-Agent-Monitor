@@ -594,6 +594,46 @@ Managed through the `/api/remote-sources/*` routes. One source may expose Claude
 
 ---
 
+### dashboard_run_outcomes
+
+How each run started from the dashboard went, and the star rating the person gave it: one row per `dashboard_runs.id` (the persisted run history behind `GET /api/run/history`). The Claude spawner (`server/lib/run-spawner.js`) writes the facts when a run starts with a prompt, on every follow-up and on every `result` envelope, so a run that is stopped or abandoned mid-turn keeps `turn_open = 1`. `POST /api/run/:id/rating` writes the rating columns once the run has ended. Codex runs and runs started before this table existed have no facts and show as not rated until someone rates them.
+
+```sql
+CREATE TABLE dashboard_run_outcomes (
+    run_id TEXT PRIMARY KEY,
+    turn_count INTEGER NOT NULL DEFAULT 0,
+    error_turns INTEGER NOT NULL DEFAULT 0,
+    last_turn_failed INTEGER NOT NULL DEFAULT 0,
+    turn_open INTEGER NOT NULL DEFAULT 0,
+    tokens_used INTEGER,
+    tokens_approx INTEGER NOT NULL DEFAULT 0,
+    facts_at TEXT,
+    stars INTEGER CHECK (stars IS NULL OR (stars BETWEEN 1 AND 5)),
+    note TEXT,
+    rated_at TEXT
+);
+```
+
+**Columns:**
+
+| Column | Type | Nullable | Description |
+|--------|------|----------|-------------|
+| `run_id` | TEXT | NO | Primary key: the `dashboard_runs.id` it describes (no foreign key, like `dashboard_runs` itself) |
+| `turn_count` | INTEGER | NO | Turns that ended with a `result` envelope |
+| `error_turns` | INTEGER | NO | Of those, turns whose `result` had `is_error: true` |
+| `last_turn_failed` | INTEGER | NO | `1` when the latest turn ended in an error |
+| `turn_open` | INTEGER | NO | `1` while a turn has started and not ended; stays `1` when the run was stopped or abandoned mid-turn |
+| `tokens_used` | INTEGER | YES | Input + output + cache-write tokens this run used (cache reads left out), from the `result` envelopes; NULL when unknown |
+| `tokens_approx` | INTEGER | NO | `1` when `tokens_used` is an estimate: a resumed run starts from the session's earlier totals, or a turn reported only its own usage |
+| `facts_at` | TEXT | YES | ISO 8601 time the facts were last written; NULL means no facts were recorded |
+| `stars` | INTEGER | YES | The person's rating, 1–5 (CHECK-constrained); NULL until rated |
+| `note` | TEXT | YES | Optional note with the rating, at most 2000 characters |
+| `rated_at` | TEXT | YES | ISO 8601 time of the latest rating |
+
+The task score is computed from these columns when it is read (`server/lib/task-score.js`) and never stored, so `GET /api/run/history` and `GET /api/run/scores` always use the current formula, named by `formula: "v1"`. Ratings travel with export/restore bundles as `dashboard_run_outcomes`. See [docs/API.md → Run Agent](./API.md#run-agent).
+
+---
+
 ## Indexes
 
 ### sessions Indexes
