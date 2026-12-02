@@ -4,7 +4,8 @@
  *
  * Verifies the two product requirements:
  *   1. Export captures ALL user data (sessions, agents, events, token_usage,
- *      workflows, dashboard_runs, alert_rules, and all provider pricing tables) with a
+ *      workflows, dashboard_runs and their outcomes and star ratings, alert_rules,
+ *      and all provider pricing tables) with a
  *      format/version stamp.
  *   2. Re-importing that export reproduces the data accurately, is idempotent
  *      (re-import skips existing sessions, never duplicates), and merges cleanly
@@ -86,6 +87,17 @@ describe("data-transfer export/import round-trip", () => {
     db.prepare(
       "INSERT INTO dashboard_runs (id, session_id, mode, cwd, status) VALUES (?,?,?,?,?)"
     ).run("run_1", "S1", "headless", "/tmp/x", "completed");
+    db.prepare(
+      "INSERT INTO dashboard_run_outcomes (run_id, turn_count, tokens_used, facts_at, stars, note, rated_at) VALUES (?,?,?,?,?,?,?)"
+    ).run(
+      "run_1",
+      3,
+      120000,
+      "2026-12-01T10:00:00.000Z",
+      4,
+      "Good fix",
+      "2026-12-01T10:05:00.000Z"
+    );
     db.prepare("INSERT INTO alert_rules (id, name, rule_type, config) VALUES (?,?,?,?)").run(
       "rule_1",
       "My Rule",
@@ -126,6 +138,7 @@ describe("data-transfer export/import round-trip", () => {
     assert.equal(bundle.token_usage.length, 2);
     assert.equal(bundle.workflows.length, 2);
     assert.ok(bundle.dashboard_runs.some((r) => r.id === "run_1"));
+    assert.ok(bundle.dashboard_run_outcomes.some((o) => o.run_id === "run_1" && o.stars === 4));
     assert.ok(bundle.alert_rules.some((r) => r.id === "rule_1"));
     assert.ok(bundle.model_pricing.some((p) => p.model_pattern === "custom-model-*"));
     assert.ok(bundle.cursor_model_pricing.some((p) => p.model_pattern === "custom-cursor%"));
@@ -137,7 +150,7 @@ describe("data-transfer export/import round-trip", () => {
 
     // Simulate a fresh machine: wipe everything the bundle carries.
     db.exec(
-      "DELETE FROM events; DELETE FROM token_usage; DELETE FROM workflows; DELETE FROM agents; DELETE FROM sessions; DELETE FROM dashboard_runs; DELETE FROM alert_rules; DELETE FROM model_pricing; DELETE FROM cursor_model_pricing; DELETE FROM gpt_model_pricing;"
+      "DELETE FROM events; DELETE FROM token_usage; DELETE FROM workflows; DELETE FROM agents; DELETE FROM sessions; DELETE FROM dashboard_runs; DELETE FROM dashboard_run_outcomes; DELETE FROM alert_rules; DELETE FROM model_pricing; DELETE FROM cursor_model_pricing; DELETE FROM gpt_model_pricing;"
     );
 
     const c = importExportBundle(db, bundle);
@@ -148,6 +161,11 @@ describe("data-transfer export/import round-trip", () => {
     assert.equal(c.token_usage, 2);
     assert.equal(c.workflows, 2);
     assert.equal(c.dashboard_runs, 1);
+    assert.equal(c.dashboard_run_outcomes, 1);
+    const outcome = db
+      .prepare("SELECT stars, note, turn_count FROM dashboard_run_outcomes WHERE run_id = 'run_1'")
+      .get();
+    assert.deepEqual({ ...outcome }, { stars: 4, note: "Good fix", turn_count: 3 });
     assert.equal(c.alert_rules, 1);
     // model_pricing includes the seeded default rows plus our custom one; all
     // are restored into the wiped DB.

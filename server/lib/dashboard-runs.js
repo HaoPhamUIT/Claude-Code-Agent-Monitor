@@ -203,9 +203,7 @@ function recordOutcome({
       tokens_used: typeof tokensUsed === "number" ? Math.round(tokensUsed) : null,
       tokens_approx: tokensApprox ? 1 : 0,
     });
-  } catch {
-    /* persistence is best-effort */
-  }
+  } catch {}
 }
 
 function rateRun(id, { stars, note }) {
@@ -217,9 +215,7 @@ function outcomesFor(ids) {
   if (!Array.isArray(ids) || ids.length === 0) return byId;
   try {
     for (const row of outcomesStmt.all({ ids: JSON.stringify(ids) })) byId.set(row.run_id, row);
-  } catch {
-    /* no outcomes: runs show as unrated */
-  }
+  } catch {}
   return byId;
 }
 

@@ -1607,6 +1607,12 @@ function createOpenApiSpec() {
               type: "array",
               items: { type: "object", additionalProperties: true },
             },
+            dashboard_run_outcomes: {
+              type: "array",
+              description:
+                "How each dashboard run went and the star rating the person gave it, keyed by run_id.",
+              items: { type: "object", additionalProperties: true },
+            },
             alert_rules: { type: "array", items: { type: "object", additionalProperties: true } },
             model_pricing: { type: "array", items: { $ref: "#/components/schemas/PricingRule" } },
             cursor_model_pricing: {
@@ -1630,6 +1636,7 @@ function createOpenApiSpec() {
             "token_usage",
             "workflows",
             "dashboard_runs",
+            "dashboard_run_outcomes",
             "alert_rules",
             "model_pricing",
             "cursor_model_pricing",
@@ -1653,6 +1660,7 @@ function createOpenApiSpec() {
             token_usage: { type: "integer" },
             workflows: { type: "integer" },
             dashboard_runs: { type: "integer" },
+            dashboard_run_outcomes: { type: "integer" },
             alert_rules: { type: "integer" },
             model_pricing: { type: "integer" },
             cursor_model_pricing: { type: "integer" },

@@ -574,17 +574,13 @@ function finishRun(id) {
   handle.finishing = true;
   try {
     handle.child.stdin.end();
-  } catch {
-    /* ignore */
-  }
+  } catch {}
   const timer = setTimeout(() => {
     const h = handles.get(id);
     if (h && (h.status === "running" || h.status === "spawning") && h.child && !h.child.killed) {
       try {
         h.child.kill("SIGTERM");
-      } catch {
-        /* ignore */
-      }
+      } catch {}
     }
   }, FINISH_GRACE_MS);
   if (typeof timer.unref === "function") timer.unref();

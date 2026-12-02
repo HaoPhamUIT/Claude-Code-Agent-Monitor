@@ -10,7 +10,8 @@
  * Design guarantees:
  *   • Complete — the bundle carries every table that holds user-owned captured
  *     data or portable configuration: sessions, agents, events, token_usage,
- *     workflows, dashboard_runs, alert_rules, model_pricing, and the separate
+ *     workflows, dashboard_runs with their outcomes and star ratings
+ *     (dashboard_run_outcomes), alert_rules, model_pricing, and the separate
  *     Cursor/Codex rate cards. Machine-bound or secret-bearing tables
  *     (push_subscriptions, webhook_targets/deliveries, alert_events audit log,
  *     Codex rollout cursors) are intentionally excluded.
@@ -19,7 +20,7 @@
  *     with its agents/events/token_usage/workflows, so re-importing the same
  *     bundle (or overlapping bundles from two machines) never duplicates rows
  *     or clobbers live data. Independent config rows (dashboard_runs,
- *     alert_rules, model_pricing, cursor_model_pricing, gpt_model_pricing) are inserted with INSERT
+ *     dashboard_run_outcomes, alert_rules, model_pricing, cursor_model_pricing, gpt_model_pricing) are inserted with INSERT
  *     OR IGNORE on their natural primary key.
  *   • Accurate — token_usage (including compaction baselines) is restored
  *     verbatim for every new session, so cost/analytics match the source
@@ -61,6 +62,7 @@ function buildExportBundle(db, stmts) {
     token_usage: db.prepare("SELECT * FROM token_usage").all(),
     workflows: db.prepare("SELECT * FROM workflows").all(),
     dashboard_runs: db.prepare("SELECT * FROM dashboard_runs ORDER BY started_at DESC").all(),
+    dashboard_run_outcomes: db.prepare("SELECT * FROM dashboard_run_outcomes").all(),
     alert_rules: db.prepare("SELECT * FROM alert_rules ORDER BY created_at ASC").all(),
     model_pricing: stmts.listPricing.all(),
     cursor_model_pricing: stmts.listCursorPricing.all(),
@@ -158,6 +160,7 @@ function assertBundle(bundle) {
  * @param {object} bundle - parsed export JSON.
  * @returns {{sessions_imported:number, sessions_skipped:number, agents:number,
  *   events:number, token_usage:number, workflows:number, dashboard_runs:number,
+ *   dashboard_run_outcomes:number,
  *   alert_rules:number, model_pricing:number, cursor_model_pricing:number,
  *   gpt_model_pricing:number,
  *   errors:number}}
@@ -173,6 +176,7 @@ function importExportBundle(db, bundle) {
     token_usage: 0,
     workflows: 0,
     dashboard_runs: 0,
+    dashboard_run_outcomes: 0,
     alert_rules: 0,
     model_pricing: 0,
     cursor_model_pricing: 0,
@@ -189,6 +193,7 @@ function importExportBundle(db, bundle) {
     token_usage: makeInserter(db, "token_usage"),
     workflows: makeInserter(db, "workflows"),
     dashboard_runs: makeInserter(db, "dashboard_runs"),
+    dashboard_run_outcomes: makeInserter(db, "dashboard_run_outcomes"),
     alert_rules: makeInserter(db, "alert_rules"),
     model_pricing: makeInserter(db, "model_pricing"),
     cursor_model_pricing: makeInserter(db, "cursor_model_pricing"),
@@ -244,6 +249,14 @@ function importExportBundle(db, bundle) {
     // overwriting a row the target machine already has.
     for (const r of Array.isArray(bundle.dashboard_runs) ? bundle.dashboard_runs : []) {
       if (r && r.id && insert.dashboard_runs(r).changes > 0) counters.dashboard_runs++;
+    }
+    const outcomes = Array.isArray(bundle.dashboard_run_outcomes)
+      ? bundle.dashboard_run_outcomes
+      : [];
+    for (const o of outcomes) {
+      if (o && o.run_id && insert.dashboard_run_outcomes(o).changes > 0) {
+        counters.dashboard_run_outcomes++;
+      }
     }
     for (const r of Array.isArray(bundle.alert_rules) ? bundle.alert_rules : []) {
       if (r && r.id && insert.alert_rules(r).changes > 0) counters.alert_rules++;
