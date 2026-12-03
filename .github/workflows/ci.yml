@@ -135,6 +135,7 @@ jobs:
       - name: Build client
         run: npm run build
       - name: Upload build artifact
+        if: github.repository == 'hoangsonww/Claude-Code-Agent-Monitor'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: client-dist
@@ -172,9 +173,11 @@ jobs:
     runs-on: macos-latest
     needs: [build, changes]
     if: |
-      github.event_name == 'push' ||
-      needs.changes.outputs.desktop == 'true' ||
-      contains(toJSON(github.event.pull_request.labels.*.name), 'desktop')
+      github.repository == 'hoangsonww/Claude-Code-Agent-Monitor' && (
+        github.event_name == 'push' ||
+        needs.changes.outputs.desktop == 'true' ||
+        contains(toJSON(github.event.pull_request.labels.*.name), 'desktop')
+      )
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -292,9 +295,11 @@ jobs:
     runs-on: windows-latest
     needs: [build, changes]
     if: |
-      github.event_name == 'push' ||
-      needs.changes.outputs.desktop == 'true' ||
-      contains(toJSON(github.event.pull_request.labels.*.name), 'desktop')
+      github.repository == 'hoangsonww/Claude-Code-Agent-Monitor' && (
+        github.event_name == 'push' ||
+        needs.changes.outputs.desktop == 'true' ||
+        contains(toJSON(github.event.pull_request.labels.*.name), 'desktop')
+      )
     defaults:
       run:
         # Git Bash ships on windows-latest; using it lets the `cd a && b` steps
@@ -430,6 +435,7 @@ jobs:
     name: "🐳 OCI Supply Chain"
     runs-on: ubuntu-latest
     needs: [test, build, deployment]
+    if: github.repository == 'hoangsonww/Claude-Code-Agent-Monitor'
     permissions:
       contents: read
       packages: write
@@ -563,6 +569,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [desktop, desktop-win, docker]
     if: |
+      github.repository == 'hoangsonww/Claude-Code-Agent-Monitor' &&
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
     permissions:
