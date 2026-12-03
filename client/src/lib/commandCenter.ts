@@ -6,6 +6,7 @@
  * how runs fall into the agent inbox (needs you / working / finished), when a
  * run can be finished or rated and which rating and score it carries, the
  * trust levels behind the permission modes, ticket keys typed into a prompt,
+ * which files may be attached to a task and how they are named in its prompt,
  * and how a run's stream folds into chat bubbles and tool groups. Kept free of
  * React so each rule is tested on its own.
  *
@@ -364,6 +365,66 @@ export function ticketKeys(text: string, limit = 3): string[] {
     if (found.length >= limit) break;
   }
   return found;
+}
+
+// ── Attachments ──────────────────────────────────────────────────────────────
+
+export const MAX_ATTACHMENTS = 10;
+export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
+export interface ComposerAttachment {
+  key: string;
+  name: string;
+  size: number;
+  mime: string;
+  status: "uploading" | "ready" | "error";
+  path?: string;
+  error?: string;
+  previewUrl?: string;
+}
+
+export type AttachmentRejection = "tooMany" | "tooLarge";
+
+export function admitAttachments(
+  current: readonly ComposerAttachment[],
+  files: readonly File[]
+): { accepted: File[]; rejected: { name: string; reason: AttachmentRejection }[] } {
+  const accepted: File[] = [];
+  const rejected: { name: string; reason: AttachmentRejection }[] = [];
+  let room = MAX_ATTACHMENTS - current.length;
+  for (const file of files) {
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      rejected.push({ name: file.name, reason: "tooLarge" });
+    } else if (room <= 0) {
+      rejected.push({ name: file.name, reason: "tooMany" });
+    } else {
+      accepted.push(file);
+      room -= 1;
+    }
+  }
+  return { accepted, rejected };
+}
+
+export function attachmentsBusy(attachments: readonly ComposerAttachment[]): boolean {
+  return attachments.some((a) => a.status === "uploading");
+}
+
+export function readyAttachmentPaths(attachments: readonly ComposerAttachment[]): string[] {
+  return attachments.flatMap((a) => (a.status === "ready" && a.path ? [a.path] : []));
+}
+
+export function promptWithAttachments(prompt: string, paths: readonly string[]): string {
+  const text = prompt.trim();
+  if (paths.length === 0) return text;
+  const list = paths.map((p) => `- ${p}`).join("\n");
+  const block = `Attached files (read each one before you start):\n${list}`;
+  return text ? `${text}\n\n${block}` : block;
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 // ── Conversation view ────────────────────────────────────────────────────────

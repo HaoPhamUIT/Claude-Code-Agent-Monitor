@@ -4,7 +4,8 @@
  * Claude Code subprocesses and interactive Codex app-server threads. It
  * streams structured envelopes over the dashboard WebSocket and exposes one
  * provider-aware surface for run management, history, and model discovery,
- * plus graceful finish, star ratings and task scores for runs that ended.
+ * plus graceful finish, star ratings and task scores for runs that ended, and
+ * files attached to a task.
  *
  * Merged into the base spec by `server/openapi-extra.js` -> `createOpenApiSpec()`.
  * Exports exactly `{ tags, schemas, paths }`. Every schema name is prefixed
@@ -1287,6 +1288,87 @@ const paths = {
           },
         },
         403: ebadOrigin403,
+      },
+    },
+  },
+
+  "/api/run/attachments": {
+    post: {
+      tags: ["Run"],
+      summary: "Attach files to a task",
+      description:
+        "Saves up to 10 files (20 MB each) sent as `multipart/form-data` under the repeated `files` field into a new folder under `<data dir>/attachments`, with safe, unique names, and returns each saved path. The command centre lists these paths at the end of the prompt it sends to `POST /api/run`; every `claude` run gets `--add-dir <data dir>/attachments` so it can read them. Upload folders older than 30 days are pruned on the next upload. Nothing is spawned. The loopback same-origin guard applies.",
+      operationId: "runAttachments",
+      requestBody: {
+        required: true,
+        content: {
+          "multipart/form-data": {
+            schema: {
+              type: "object",
+              required: ["files"],
+              properties: {
+                files: {
+                  type: "array",
+                  maxItems: 10,
+                  items: { type: "string", format: "binary" },
+                  description: "The files to attach (at most 10, 20 MB each).",
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        201: {
+          description: "Files saved",
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["items"],
+                properties: {
+                  items: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["name", "path", "size", "mime"],
+                      properties: {
+                        name: { type: "string", description: "Original file name." },
+                        path: { type: "string", description: "Absolute path of the saved file." },
+                        size: { type: "integer", minimum: 0, description: "Size in bytes." },
+                        mime: { type: "string", description: "Content type the browser sent." },
+                      },
+                    },
+                  },
+                },
+              },
+              example: {
+                items: [
+                  {
+                    name: "screenshot.png",
+                    path: "/home/me/.claude/agent-dashboard/attachments/0b6f3c1e-2f5d-4c6a-9a8e-1f2d3c4b5a69/screenshot.png",
+                    size: 48213,
+                    mime: "image/png",
+                  },
+                ],
+              },
+            },
+          },
+        },
+        400: {
+          description:
+            "ENOFILES: no file was sent; ETOOMANY: more than 10 files; EBADUPLOAD: the multipart body could not be read.",
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+          },
+        },
+        403: ebadOrigin403,
+        413: {
+          description: "ETOOLARGE: a file is larger than 20 MB. Nothing from the request is kept.",
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+          },
+        },
       },
     },
   },

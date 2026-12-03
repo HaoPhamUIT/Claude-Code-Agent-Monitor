@@ -7,7 +7,9 @@
  * signed-out accounts get a warning that "Later" puts off; full access asks
  * first; a waiting conversation opens with a reply box that sends to it and
  * offers Finish instead of Stop; and a finished run can be rated with stars,
- * after which its score and the 30-day average show.
+ * after which its score and the 30-day average show. Files dropped or pasted
+ * onto the task box upload at once, Run waits for them, and the prompt lists
+ * each saved path.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -37,6 +39,7 @@ const runMocks = vi.hoisted(() => ({
   finish: vi.fn(),
   rate: vi.fn(),
   scores: vi.fn(),
+  uploadAttachments: vi.fn(),
 }));
 const connectionMocks = vi.hoisted(() => ({ list: vi.fn(), status: vi.fn(), job: vi.fn() }));
 const projectMocks = vi.hoisted(() => ({ list: vi.fn(), job: vi.fn() }));
@@ -486,6 +489,92 @@ describe("CommandCenter", () => {
     );
     expect(sessionMocks.transcript).toHaveBeenCalledWith("old-1", { limit: 200 });
     expect(screen.queryByText("Continuing")).not.toBeInTheDocument();
+  });
+
+  it("uploads a dropped file and a pasted screenshot, then lists their paths in the prompt", async () => {
+    setAccounts(true, true);
+    runMocks.start.mockResolvedValue(handle({ id: "run-att", prompt: "Fix it" }));
+    let finishUpload: (value: { items: unknown[] }) => void = () => {};
+    runMocks.uploadAttachments
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishUpload = resolve;
+        })
+      )
+      .mockResolvedValueOnce({
+        items: [
+          {
+            name: "pasted.png",
+            path: "/data/attachments/u2/pasted.png",
+            size: 3,
+            mime: "image/png",
+          },
+        ],
+      });
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: /Project/ }));
+    fireEvent.click(screen.getByRole("button", { name: /b2b-web/, pressed: true }));
+    const box = screen.getByLabelText("What should the agent do?");
+    fireEvent.change(box, { target: { value: "Fix it" } });
+
+    const spec = new File(["spec"], "spec.pdf", { type: "application/pdf" });
+    await act(async () => {
+      fireEvent.drop(box, { dataTransfer: { types: ["Files"], files: [spec] } });
+    });
+    expect(runMocks.uploadAttachments).toHaveBeenCalledWith([spec]);
+    expect(screen.getByText("spec.pdf")).toBeInTheDocument();
+    expect(runButton()).toBeDisabled();
+
+    await act(async () => {
+      finishUpload({
+        items: [
+          {
+            name: "spec.pdf",
+            path: "/data/attachments/u1/spec.pdf",
+            size: 4,
+            mime: "application/pdf",
+          },
+        ],
+      });
+    });
+    await settle();
+    expect(runButton()).toBeEnabled();
+
+    const shot = new File(["png"], "image.png", { type: "image/png" });
+    await act(async () => {
+      fireEvent.paste(box, { clipboardData: { files: [shot] } });
+    });
+    await settle();
+    const pasted = runMocks.uploadAttachments.mock.calls[1]?.[0] as File[];
+    expect(pasted[0]?.name).toMatch(/^pasted-\d{8}T\d{6}\.png$/);
+
+    await act(async () => {
+      fireEvent.click(runButton());
+    });
+    await settle();
+    expect(runMocks.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt:
+          "Fix it\n\nAttached files (read each one before you start):\n" +
+          "- /data/attachments/u1/spec.pdf\n- /data/attachments/u2/pasted.png",
+      })
+    );
+    expect(screen.queryByText("spec.pdf")).not.toBeInTheDocument();
+  });
+
+  it("shows a failed upload and lets it be removed", async () => {
+    setAccounts(true, true);
+    runMocks.uploadAttachments.mockRejectedValue(new Error("disk full"));
+    await renderPage();
+    const box = screen.getByLabelText("What should the agent do?");
+    const file = new File(["x"], "log.txt", { type: "text/plain" });
+    await act(async () => {
+      fireEvent.drop(box, { dataTransfer: { types: ["Files"], files: [file] } });
+    });
+    await settle();
+    expect(screen.getByText("Upload failed")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove log.txt" }));
+    expect(screen.queryByText("log.txt")).not.toBeInTheDocument();
   });
 
   it("leaves #1482 as plain text", async () => {

@@ -4845,7 +4845,7 @@ exports[`screen snapshots > Command center 1`] = `
       </a>
     </div>
     <div
-      class="rounded-2xl border-2 bg-surface-1 shadow-md overflow-visible border-accent"
+      class="relative rounded-2xl border-2 bg-surface-1 shadow-md overflow-visible border-accent"
     >
       <div
         class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 first:rounded-t-2xl"
@@ -4917,6 +4917,39 @@ exports[`screen snapshots > Command center 1`] = `
         <div
           class="flex flex-wrap items-center gap-2"
         >
+          <input
+            data-testid="composer-file-input"
+            hidden=""
+            multiple=""
+            type="file"
+          />
+          <button
+            aria-label="Attach files"
+            class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-1 text-gray-400 hover:bg-surface-4 hover:text-gray-200"
+            title="Attach files or images (or drag them onto the box, or paste a screenshot)"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              class="lucide lucide-paperclip w-4 h-4"
+              fill="none"
+              height="24"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              width="24"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="M13.234 20.252 21 12.3"
+              />
+              <path
+                d="m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486"
+              />
+            </svg>
+          </button>
           <div
             class="relative"
           >
@@ -5180,6 +5213,9 @@ exports[`screen snapshots > Command center 1`] = `
             #
           </kbd>
           resume an earlier session
+        </span>
+        <span>
+          Drag, paste or attach files and images
         </span>
         <span>
           Enter to run · Shift+Enter for a new line

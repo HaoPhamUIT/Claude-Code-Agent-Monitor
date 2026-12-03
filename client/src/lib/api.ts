@@ -2291,6 +2291,21 @@ export const api = {
      */
     start: (args: RunStartArgs) =>
       request<RunHandle>("/run", { method: "POST", body: JSON.stringify(args) }),
+    uploadAttachments: async (files: File[]): Promise<{ items: RunAttachment[] }> => {
+      const form = new FormData();
+      for (const f of files) form.append("files", f, f.name);
+      const token = dashboardToken();
+      const res = await fetch(`${BASE}/run/attachments`, {
+        method: "POST",
+        body: form,
+        headers: token ? { "x-dashboard-token": token } : undefined,
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error?.message || `HTTP ${res.status}`);
+      }
+      return res.json();
+    },
     /**
      * GET /api/run/:id - one run's current handle; pass `envelopes: true` to
      * also include its buffered stream-json envelopes (for a page refresh
@@ -3629,6 +3644,13 @@ export type RunTurnState = "working" | "waiting";
 export interface RunProgress {
   done: number;
   total: number;
+}
+
+export interface RunAttachment {
+  name: string;
+  path: string;
+  size: number;
+  mime: string;
 }
 
 /** Body for POST /api/run - parameters for spawning a new `claude` process. */

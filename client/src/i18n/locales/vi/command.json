@@ -13,7 +13,21 @@
     "templates": "Lệnh nhanh",
     "advanced": "Chạy nâng cao",
     "ticket": "Ticket Jira",
-    "binaryMissing": "Máy chủ không tìm thấy `claude` CLI trong PATH nên chưa chạy được agent."
+    "binaryMissing": "Máy chủ không tìm thấy `claude` CLI trong PATH nên chưa chạy được agent.",
+    "hintAttach": "Kéo thả, dán hoặc đính kèm tệp và ảnh"
+  },
+  "attachments": {
+    "add": "Đính kèm tệp",
+    "addHint": "Đính kèm tệp hoặc ảnh (hoặc kéo thả vào khung, hoặc dán ảnh chụp màn hình)",
+    "dropTitle": "Thả để đính kèm",
+    "dropHint": "Tệp và ảnh sẽ được gửi cho agent cùng task này",
+    "listLabel": "Tệp đính kèm",
+    "uploading": "Đang tải tệp đính kèm…",
+    "uploadingOne": "Đang tải…",
+    "failed": "Tải lên thất bại",
+    "remove": "Bỏ {{name}}",
+    "tooLarge": "Không đính kèm được (quá {{mb}} MB): {{names}}.",
+    "tooMany": "Mỗi task chỉ đính kèm được tối đa {{max}} tệp."
   },
   "workspace": {
     "label": "Dự án",

@@ -13,7 +13,21 @@
     "templates": "Quick commands",
     "advanced": "Advanced run",
     "ticket": "Jira ticket",
-    "binaryMissing": "The `claude` CLI isn't on the server's PATH, so agents cannot start."
+    "binaryMissing": "The `claude` CLI isn't on the server's PATH, so agents cannot start.",
+    "hintAttach": "Drag, paste or attach files and images"
+  },
+  "attachments": {
+    "add": "Attach files",
+    "addHint": "Attach files or images (or drag them onto the box, or paste a screenshot)",
+    "dropTitle": "Drop to attach",
+    "dropHint": "Files and images go to the agent with this task",
+    "listLabel": "Attached files",
+    "uploading": "Uploading attachments…",
+    "uploadingOne": "Uploading…",
+    "failed": "Upload failed",
+    "remove": "Remove {{name}}",
+    "tooLarge": "Not attached (over {{mb}} MB): {{names}}.",
+    "tooMany": "At most {{max}} files can be attached to a task."
   },
   "workspace": {
     "label": "Project",

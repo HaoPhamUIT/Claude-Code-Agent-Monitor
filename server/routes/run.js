@@ -6,7 +6,8 @@
  * provider-aware surface for live runs, history, and dynamic model discovery.
  * Also lets the person finish a waiting conversation gracefully, rate a run
  * once it has ended (1–5 stars and a note), and read task score v1 for each
- * run and in total for a period.
+ * run and in total for a period. Takes files attached to a task (up to 10, 20 MB
+ * each) and saves them where the agent can read them.
  *
  * Security model:
  *   - Local-first dashboard. The dashboard server is expected to bind to
@@ -32,6 +33,7 @@ const { startCodexAppServer } = require("../lib/codex-app-server");
 // Loopback-Origin guard, shared with the other routes that start processes.
 const { sameOriginGuard } = require("../lib/security");
 const { outcomeFromRow, ratingFromRow, scoreRun, summarize } = require("../lib/task-score");
+const attachments = require("../lib/run-attachments");
 
 const router = Router();
 
@@ -444,6 +446,44 @@ router.post("/", (req, res) => {
     }
     return res.status(500).json({ error: { code: "EINTERNAL", message: err.message } });
   }
+});
+
+router.post("/attachments", (req, res) => {
+  const uploader = attachments.getAttachmentUploader();
+  if (!uploader) {
+    return res.status(500).json({
+      error: { code: "ENOMULTER", message: "File upload requires `multer`. Run `npm install`." },
+    });
+  }
+  uploader.array("files", attachments.MAX_FILES)(req, res, (err) => {
+    const cleanup = () => {
+      if (req._ccamAttachmentDir) {
+        fs.rmSync(req._ccamAttachmentDir, { recursive: true, force: true });
+      }
+    };
+    if (err) {
+      cleanup();
+      const tooBig = err.code === "LIMIT_FILE_SIZE";
+      const tooMany = err.code === "LIMIT_FILE_COUNT" || err.code === "LIMIT_UNEXPECTED_FILE";
+      return res.status(tooBig ? 413 : 400).json({
+        error: {
+          code: tooBig ? "ETOOLARGE" : tooMany ? "ETOOMANY" : "EBADUPLOAD",
+          message: tooBig
+            ? `each file must be at most ${attachments.MAX_FILE_BYTES / (1024 * 1024)} MB`
+            : tooMany
+              ? `at most ${attachments.MAX_FILES} files per upload`
+              : err.message,
+        },
+      });
+    }
+    const items = attachments.describeUploaded(req.files);
+    if (items.length === 0) {
+      cleanup();
+      return res.status(400).json({ error: { code: "ENOFILES", message: "no files uploaded" } });
+    }
+    setImmediate(() => attachments.pruneAttachments());
+    return res.status(201).json({ items });
+  });
 });
 
 router.post("/:id/message", async (req, res) => {

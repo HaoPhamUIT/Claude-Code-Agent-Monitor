@@ -1562,6 +1562,7 @@ GET    /api/run/files?cwd=&q=         Fuzzy file search inside cwd for the @-fil
 GET    /api/run/history[?limit=50]    Persisted runs, newest first, each with isLive, outcome, rating and score
 GET    /api/run/scores[?days=30]      Task score summary of the runs started in the last N days that have ended
 POST   /api/run                       Spawn — Body: { provider?, prompt, mode?, cwd?, model?, permissionMode?, sandbox?, resumeSessionId?, effort? }
+POST   /api/run/attachments            Attach files to a task — multipart/form-data, up to 10 `files`, 20 MB each
 POST   /api/run/:id/message           Send follow-up turn — Body: { text, provider? }
 POST   /api/run/:id/finish            End a waiting Claude conversation; it is recorded as completed
 POST   /api/run/:id/rating            Rate a run that has ended — Body: { stars: 1–5, note? }
@@ -1572,6 +1573,16 @@ DELETE /api/run/:id                   Stop (SIGTERM → SIGKILL after 5 s)
 `provider` defaults to `"claude"`. Claude keeps `"headless"` (single-shot, prompt in argv via `-p`) and `"conversation"` modes, including `resumeSessionId` support. Codex always uses a real multi-turn app-server thread; its `permissionMode` is an approval policy (`"untrusted"`, `"on-request"`, or `"never"`) and its `sandbox` is `"read-only"`, `"workspace-write"`, or `"danger-full-access"`. Codex's model list is retrieved from the signed-in local app server, while Claude returns its supported aliases plus locally observed models because the Claude CLI has no model-list command. `run_stream` carries parsed Claude stream-json envelopes or normalized Codex app-server events; `run_status` and `run_input_ack` cover both providers. Concurrency is effectively uncapped (default ceiling 10000, override with `RUN_MAX_CONCURRENT`) — the ceiling exists only to prevent fork-bomb footguns from a buggy client.
 
 Every handle also summarises where its conversation stands, so a list can show it without replaying the stream: `turnState` is `"working"` while a turn runs and `"waiting"` once a `result` envelope ends it and the conversation waits for the user (a follow-up sets it back to `"working"`); `lastActivity` is the latest tool call as one line, such as `Edit src/app.ts` (at most 160 characters); `progress` is `{ done, total }` from the latest TodoWrite call. Codex runs report `turnState` from whether a turn is open and `null` for the other two. The command centre's agent inbox reads these fields.
+
+#### Attaching files to a task
+
+`POST /api/run/attachments` takes `multipart/form-data` with the files under the repeated `files` field (at most 10, 20 MB each). They are saved into a new folder `<data dir>/attachments/<uuid>/` (the data dir is where `dashboard.db` lives, `DASHBOARD_DATA_DIR` when set), with names made safe and numbered when two match, and the response lists each one:
+
+```json
+{ "items": [{ "name": "screenshot.png", "path": "/home/me/.claude/agent-dashboard/attachments/0b6f…/screenshot.png", "size": 48213, "mime": "image/png" }] }
+```
+
+The command centre uploads files as soon as they are picked, dropped or pasted, waits for them before Run, and closes the prompt it sends to `POST /api/run` with `Attached files (read each one before you start):` and one `- <path>` line per file. Every `claude` run is spawned with `--add-dir <data dir>/attachments` so it may read them without a permission prompt. Upload folders older than 30 days are removed on the next upload. Errors: `400 ENOFILES` with no file, `400 ETOOMANY` over 10 files, `413 ETOOLARGE` for a file over 20 MB (nothing from that request is kept), `400 EBADUPLOAD` for an unreadable body.
 
 #### Finishing and rating runs
 

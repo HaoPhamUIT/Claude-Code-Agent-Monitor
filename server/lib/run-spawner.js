@@ -20,6 +20,9 @@
  * dashboard's existing WebSocket as a `run_stream` message; status changes
  * (spawning → running → completed/error/killed) broadcast as `run_status`.
  *
+ * Every spawn passes `--add-dir <data dir>/attachments` so the agent can read
+ * files attached to a task in the command centre (see run-attachments.js).
+ *
  * Concurrency is capped (RUN_MAX_CONCURRENT, default 10) — over the cap we
  * throw ECONCURRENCY with the running set so the route can return 429.
  *
@@ -53,6 +56,7 @@ const spawn = require("cross-spawn");
 const { randomUUID } = require("node:crypto");
 const { broadcast } = require("../websocket");
 const { createLineParser } = require("./stream-json-parser");
+const { ensureAttachmentsRoot } = require("./run-attachments");
 
 // Persistence is best-effort and optional — load lazily so unit tests that
 // don't bring up the full db can still exercise the spawner.
@@ -251,7 +255,7 @@ function trackTurn(handle, envelope) {
  */
 const EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
 
-function buildArgv({ prompt, mode, model, permissionMode, resumeSessionId, effort }) {
+function buildArgv({ prompt, mode, model, permissionMode, resumeSessionId, effort, addDirs }) {
   const argv = [];
   argv.push("--output-format", "stream-json");
   argv.push("--verbose");
@@ -278,7 +282,18 @@ function buildArgv({ prompt, mode, model, permissionMode, resumeSessionId, effor
   if (resumeSessionId) {
     argv.push("--resume", resumeSessionId);
   }
+  for (const dir of addDirs || []) {
+    argv.push("--add-dir", dir);
+  }
   return argv;
+}
+
+function attachmentDirs() {
+  try {
+    return [ensureAttachmentsRoot()];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -451,7 +466,15 @@ function spawnRun(args) {
 
   const id = randomUUID();
   const opening = mode === "headless" || Boolean(prompt && prompt.trim());
-  const argv = buildArgv({ prompt, mode, model, permissionMode, resumeSessionId, effort });
+  const argv = buildArgv({
+    prompt,
+    mode,
+    model,
+    permissionMode,
+    resumeSessionId,
+    effort,
+    addDirs: attachmentDirs(),
+  });
   // cross-spawn handles the Windows `.cmd` shim safely (see the require above);
   // deliberately no `shell` option, so argv is never parsed by cmd.exe.
   const child = spawn("claude", argv, {
@@ -729,6 +752,7 @@ module.exports = {
   listRuns,
   liveCount,
   getMaxConcurrent,
+  buildArgv,
   __injectChildForTest,
   __reset,
 };

@@ -13,7 +13,21 @@
     "templates": "Comandos rápidos",
     "advanced": "Ejecución avanzada",
     "ticket": "Ticket de Jira",
-    "binaryMissing": "La CLI `claude` no está en el PATH del servidor, así que los agentes no pueden iniciarse."
+    "binaryMissing": "La CLI `claude` no está en el PATH del servidor, así que los agentes no pueden iniciarse.",
+    "hintAttach": "Arrastra, pega o adjunta archivos e imágenes"
+  },
+  "attachments": {
+    "add": "Adjuntar archivos",
+    "addHint": "Adjunta archivos o imágenes (o arrástralos al cuadro, o pega una captura)",
+    "dropTitle": "Suelta para adjuntar",
+    "dropHint": "Los archivos e imágenes llegan al agente junto con esta tarea",
+    "listLabel": "Archivos adjuntos",
+    "uploading": "Subiendo adjuntos…",
+    "uploadingOne": "Subiendo…",
+    "failed": "No se pudo subir",
+    "remove": "Quitar {{name}}",
+    "tooLarge": "No adjuntado (más de {{mb}} MB): {{names}}.",
+    "tooMany": "Se pueden adjuntar como máximo {{max}} archivos por tarea."
   },
   "workspace": {
     "label": "Proyecto",

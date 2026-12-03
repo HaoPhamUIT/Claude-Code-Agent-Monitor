@@ -13,6 +13,8 @@
  * Run and points to the Accounts page; without one any folder may be chosen.
  * Choices (folder, trust level, model) are remembered per browser. The trust
  * level starts at full access; switching back to it from a lower level asks first.
+ * Files and images attached to the task box upload at once to `POST /api/run/attachments`;
+ * Run waits for them and lists each saved path at the end of the prompt.
  *
  * A conversation waiting for the person can be finished, and a run that has
  * ended can be rated with 1–5 stars; the inbox then shows its task score and
@@ -43,15 +45,22 @@ import type {
 import type { RunInputAckPayload, RunStreamPayload, WSMessage } from "../lib/types";
 import { eventBus } from "../lib/eventBus";
 import {
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_BYTES,
   TRUST_PERMISSION,
+  admitAttachments,
+  attachmentsBusy,
   buildInbox,
   connectionWarnings,
   freeChoices,
   pickWorkspace,
+  promptWithAttachments,
+  readyAttachmentPaths,
   resumableSessions,
   sessionTitle,
   withRatedRun,
   workspaceGate,
+  type ComposerAttachment,
   type InboxItem,
   type ResumeTarget,
   type TrustLevel,
@@ -164,6 +173,10 @@ export function CommandCenter() {
   const [models, setModels] = useState<ModelChoice[]>([]);
   const [binaryMissing, setBinaryMissing] = useState(false);
   const [resume, setResume] = useState<ResumeTarget | null>(null);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const attachmentsRef = useRef<ComposerAttachment[]>([]);
+  attachmentsRef.current = attachments;
+  const attachmentSeq = useRef(0);
   const composerCommands = useSlashCommands(resume?.cwd ?? workspace?.path ?? "");
   const seenSessions = useRef(new Map<string, Session>());
 
@@ -395,13 +408,91 @@ export function CommandCenter() {
     refreshRuns();
   };
 
+  const releasePreviews = (items: readonly ComposerAttachment[]) => {
+    if (typeof URL.revokeObjectURL !== "function") return;
+    for (const item of items) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  };
+
+  useEffect(() => () => releasePreviews(attachmentsRef.current), []);
+
+  const addAttachments = (files: File[]) => {
+    const { accepted, rejected } = admitAttachments(attachmentsRef.current, files);
+    if (rejected.length > 0) {
+      const tooLarge = rejected.filter((r) => r.reason === "tooLarge").map((r) => r.name);
+      const tooMany = rejected.filter((r) => r.reason === "tooMany").map((r) => r.name);
+      setError(
+        [
+          tooLarge.length > 0
+            ? t("attachments.tooLarge", {
+                names: tooLarge.join(", "),
+                mb: MAX_ATTACHMENT_BYTES / (1024 * 1024),
+              })
+            : "",
+          tooMany.length > 0 ? t("attachments.tooMany", { max: MAX_ATTACHMENTS }) : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      );
+    }
+    if (accepted.length === 0) return;
+    const added: ComposerAttachment[] = accepted.map((file) => {
+      attachmentSeq.current += 1;
+      return {
+        key: `att-${attachmentSeq.current}`,
+        name: file.name,
+        size: file.size,
+        mime: file.type,
+        status: "uploading",
+        previewUrl:
+          file.type.startsWith("image/") && typeof URL.createObjectURL === "function"
+            ? URL.createObjectURL(file)
+            : undefined,
+      };
+    });
+    const keys = added.map((a) => a.key);
+    attachmentsRef.current = [...attachmentsRef.current, ...added];
+    setAttachments((prev) => [...prev, ...added]);
+    api.run
+      .uploadAttachments(accepted)
+      .then(({ items }) => {
+        setAttachments((prev) =>
+          prev.map((a) => {
+            const i = keys.indexOf(a.key);
+            const saved = i >= 0 ? items[i] : undefined;
+            if (i < 0) return a;
+            return saved
+              ? { ...a, status: "ready", path: saved.path }
+              : { ...a, status: "error", error: t("attachments.failed") };
+          })
+        );
+      })
+      .catch((err) => {
+        const message = messageOf(err);
+        setAttachments((prev) =>
+          prev.map((a) => (keys.includes(a.key) ? { ...a, status: "error", error: message } : a))
+        );
+      });
+  };
+
+  const removeAttachment = (key: string) => {
+    const gone = attachmentsRef.current.filter((a) => a.key === key);
+    releasePreviews(gone);
+    attachmentsRef.current = attachmentsRef.current.filter((a) => a.key !== key);
+    setAttachments((prev) => prev.filter((a) => a.key !== key));
+  };
+
   const run = async () => {
     const cwd = resume?.cwd ?? workspace?.path;
-    if (!cwd || !prompt.trim() || busy) return;
+    const paths = readyAttachmentPaths(attachments);
+    if (!cwd || (!prompt.trim() && paths.length === 0) || busy) return;
+    if (attachmentsBusy(attachments)) return;
     setBusy("start");
     setError(null);
     try {
-      const expanded = await maybeExpandSlashCommand(prompt, composerCommands);
+      const expanded = promptWithAttachments(
+        await maybeExpandSlashCommand(prompt, composerCommands),
+        paths
+      );
       const [handle, earlier] = await Promise.all([
         api.run.start({
           prompt: expanded,
@@ -419,9 +510,12 @@ export function CommandCenter() {
               .catch(() => [] as Envelope[])
           : Promise.resolve([] as Envelope[]),
       ]);
-      adopt(handle, [...earlier, userEnvelope(prompt)]);
+      adopt(handle, [...earlier, userEnvelope(promptWithAttachments(prompt, paths))]);
       setPrompt("");
       setResume(null);
+      releasePreviews(attachments);
+      attachmentsRef.current = [];
+      setAttachments([]);
     } catch (err) {
       setError(t("errors.startFailed", { message: messageOf(err) }));
     } finally {
@@ -586,6 +680,9 @@ export function CommandCenter() {
         resume={resume}
         onClearResume={() => setResume(null)}
         hashCompletion={sessionCompletion}
+        attachments={attachments}
+        onAddFiles={addAttachments}
+        onRemoveAttachment={removeAttachment}
       />
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
@@ -610,6 +707,7 @@ export function CommandCenter() {
               {t("composer.hintHash")}
             </span>
           )}
+          <span>{t("composer.hintAttach")}</span>
           <span>{t("composer.enterHint")}</span>
         </div>
         <span className="flex-1" />

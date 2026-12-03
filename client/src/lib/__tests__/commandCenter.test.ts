@@ -5,7 +5,8 @@
  * right inbox section and keep their rating and score, only a waiting Claude
  * conversation can be finished and only an ended run rated, ticket keys are
  * found without standards like UTF-8, and a run's stream folds into chat
- * bubbles and tool groups.
+ * bubbles and tool groups. Attachments respect the count and size limits and
+ * their saved paths close the prompt.
  *
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -21,6 +22,14 @@ import type {
 } from "../api";
 import type { Session } from "../types";
 import {
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_BYTES,
+  admitAttachments,
+  attachmentsBusy,
+  formatFileSize,
+  promptWithAttachments,
+  readyAttachmentPaths,
+  type ComposerAttachment,
   buildInbox,
   canFinish,
   canRate,
@@ -434,5 +443,63 @@ describe("resuming an earlier session", () => {
     expect(sessionTitle(session({ name: "Fix login" }))).toBe("Fix login");
     expect(sessionTitle(session({ prompt_preview: "Review PR\nmore" }))).toBe("Review PR");
     expect(sessionTitle(session())).toBe("");
+  });
+});
+
+describe("attachments", () => {
+  const att = (over: Partial<ComposerAttachment> = {}): ComposerAttachment => ({
+    key: "a",
+    name: "a.txt",
+    size: 1,
+    mime: "text/plain",
+    status: "ready",
+    path: "/att/a.txt",
+    ...over,
+  });
+  const file = (name: string, size: number) => {
+    const f = new File(["x"], name);
+    Object.defineProperty(f, "size", { value: size });
+    return f;
+  };
+
+  it("admits files up to the count limit and refuses oversized ones", () => {
+    const current = Array.from({ length: MAX_ATTACHMENTS - 1 }, (_, i) => att({ key: `k${i}` }));
+    const { accepted, rejected } = admitAttachments(current, [
+      file("big.zip", MAX_ATTACHMENT_BYTES + 1),
+      file("one.png", 10),
+      file("two.png", 10),
+    ]);
+    expect(accepted.map((f) => f.name)).toEqual(["one.png"]);
+    expect(rejected).toEqual([
+      { name: "big.zip", reason: "tooLarge" },
+      { name: "two.png", reason: "tooMany" },
+    ]);
+  });
+
+  it("knows when uploads are pending and lists only saved paths", () => {
+    const items = [
+      att(),
+      att({ key: "b", status: "uploading", path: undefined }),
+      att({ key: "c", status: "error", path: undefined }),
+    ];
+    expect(attachmentsBusy(items)).toBe(true);
+    expect(attachmentsBusy([att()])).toBe(false);
+    expect(readyAttachmentPaths(items)).toEqual(["/att/a.txt"]);
+  });
+
+  it("closes the prompt with the attached paths", () => {
+    expect(promptWithAttachments("  Fix it ", [])).toBe("Fix it");
+    expect(promptWithAttachments("Fix it", ["/a.png", "/b.pdf"])).toBe(
+      "Fix it\n\nAttached files (read each one before you start):\n- /a.png\n- /b.pdf"
+    );
+    expect(promptWithAttachments("", ["/a.png"])).toBe(
+      "Attached files (read each one before you start):\n- /a.png"
+    );
+  });
+
+  it("formats file sizes", () => {
+    expect(formatFileSize(512)).toBe("512 B");
+    expect(formatFileSize(2048)).toBe("2 KB");
+    expect(formatFileSize(3.5 * 1024 * 1024)).toBe("3.5 MB");
   });
 });

@@ -13,7 +13,21 @@
     "templates": "快捷命令",
     "advanced": "高级运行",
     "ticket": "Jira 工单",
-    "binaryMissing": "服务器的 PATH 中找不到 `claude` CLI，因此无法启动 Agent。"
+    "binaryMissing": "服务器的 PATH 中找不到 `claude` CLI，因此无法启动 Agent。",
+    "hintAttach": "拖放、粘贴或添加文件和图片"
+  },
+  "attachments": {
+    "add": "添加附件",
+    "addHint": "添加文件或图片（也可拖到输入框，或粘贴截图）",
+    "dropTitle": "松开即可添加",
+    "dropHint": "文件和图片会随此任务发送给智能体",
+    "listLabel": "附件",
+    "uploading": "正在上传附件…",
+    "uploadingOne": "上传中…",
+    "failed": "上传失败",
+    "remove": "移除 {{name}}",
+    "tooLarge": "未添加（超过 {{mb}} MB）：{{names}}。",
+    "tooMany": "每个任务最多添加 {{max}} 个文件。"
   },
   "workspace": {
     "label": "项目",
