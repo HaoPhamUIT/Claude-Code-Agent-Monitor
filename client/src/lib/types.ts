@@ -3133,6 +3133,9 @@ export interface TranscriptMessage {
   /** Model that produced an assistant message; absent for user/session_event.
    *  Example: `"claude-opus-4-8"`. */
   model?: string;
+  /** True for an assistant line Claude Code wrote for a failed API call
+   *  (`isApiErrorMessage`); absent otherwise. */
+  api_error?: boolean;
   /** Token accounting reported alongside an assistant message; absent otherwise. */
   usage?: {
     /** Fresh (non-cached) input tokens for this message. */

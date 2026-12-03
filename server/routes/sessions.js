@@ -1814,6 +1814,7 @@ router.get("/:id/transcript", async (req, res) => {
 
       if (entry.type === "assistant") {
         if (msg.model) message.model = msg.model;
+        if (entry.isApiErrorMessage === true) message.api_error = true;
         if (msg.usage) {
           message.usage = {
             input_tokens: msg.usage.input_tokens || 0,

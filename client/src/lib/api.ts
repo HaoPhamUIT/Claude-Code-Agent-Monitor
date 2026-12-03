@@ -3893,11 +3893,11 @@ export interface RunModelsResponse {
   /** Provider the list belongs to. */
   provider: RunProvider;
   /**
-   * True when the list was discovered live (Codex, from its app-server); false for the curated
-   * Claude CLI alias list.
+   * True when the list was discovered live (Codex from its app-server, or Claude models the
+   * gateway answered for); false for the curated Claude CLI alias list.
    */
   dynamic: boolean;
-  /** Where the list came from: `codex-app-server` or `claude-cli-curated-aliases`. */
+  /** Where the list came from: `codex-app-server`, `gateway-verified` or `claude-cli-curated-aliases`. */
   source: string;
   /** Models to offer, in display order. */
   items: ModelChoice[];

@@ -353,7 +353,7 @@ Dashboard 覆盖完整的本地 Agent 生命周期。详细运行契约仍见相
 | **状态栏** | 彩色 CLI 条显示模型、上下文、Git 分支、方向性 Token 和美元会话成本。 |
 | **模型名称格式化** | Claude、GPT 和 Gemini 标识符会移除 Provider、日期和 `latest` 后缀，合并数字版本并格式化上下文标签，转换为可读名称；Settings 保留原始定价模式。 |
 | **Claude + Codex 插件市场** | 同一套 14 个共享插件目录树提供两种 Manifest 和 Catalog、66 个插件技能、18 个 Claude Subagent、34 个 Claude 命令、3 个 CLI 辅助工具和 OpenAI 元数据。`npx skills add hoangsonww/Claude-Code-Agent-Monitor --list` 可发现 77 个仓库技能。 |
-| **Run Claude** | 对话和单次模式支持恢复/查看历史、并行后台运行、Transcript 感知的重新连接、模型/effort/权限/cwd 控制、部分消息平滑、保留思考过程、斜杠命令、`@` 文件、上下文与成本计量，以及实时状态。同源保护阻止绕过页面的启动；并发默认安全上限为 10000，可用 `RUN_MAX_CONCURRENT` 降低。 |
+| **Run Claude** | 对话和单次模式支持恢复/查看历史、并行后台运行、Transcript 感知的重新连接、模型/effort/权限/cwd 控制、部分消息平滑、保留思考过程、斜杠命令、`@` 文件、上下文与成本计量，以及实时状态。同源保护阻止绕过页面的启动；并发默认安全上限为 10000，可用 `RUN_MAX_CONCURRENT` 降低。当 Claude Code 通过网关（`ANTHROPIC_BASE_URL`）访问时可设置 `CCAM_MODEL_GUARD=1`：仪表板用一次 1 token 的请求探测每个已配置模型，只提供网关可用的模型，用 `CCAM_FALLBACK_MODEL`（默认为 haiku 档）代替被拒绝的模型启动运行，并在网关拒绝当前模型时，每轮最多一次将进行中的对话切换到可用模型。 |
 | **Claude Config Explorer** | 12 个标签页检查技能、Agent、命令、样式、插件、市场、MCP、Hook、设置、Memory、Keybinding 和状态栏。规范路径阻止符号链接逃逸；受支持的文本界面使用原子创建/编辑/删除并在根目录外生成带时间戳备份，敏感配置保持只读并提供准确 CLI 指引。`cc-watcher` 以 500 ms 防抖广播外部变化。 |
 | **Tabby** | 无依赖的 WebSocket 吉祥物，包含由活动派生的 8 种情绪、节流台词、快捷操作、本地状态回答，以及对更广泛问题的 Run Claude 移交。支持键盘、减少动态效果、断线安全、配置和本地化。 |
 | **声音提示** | 7 种无依赖 Web Audio 提示音覆盖会话、错误、Subagent、通知、连接和点击。冷却、全局突发预算、低通滤波、自动播放安全、持久化音量和逐项设置使其保持克制。 |

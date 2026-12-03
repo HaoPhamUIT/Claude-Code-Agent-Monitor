@@ -1555,7 +1555,8 @@ The `/api/run/*` namespace spawns and supervises Claude Code subprocesses **and 
 ```http
 GET    /api/run                       List all handles + concurrency state
 GET    /api/run/binary?provider=…     { found, path, provider } for `claude` or `codex`
-GET    /api/run/models?provider=…     Dynamic provider model choices
+GET    /api/run/models?provider=…     Dynamic provider model choices (with CCAM_MODEL_GUARD=1, only the
+                                       Claude models the gateway serves; source "gateway-verified")
 GET    /api/run/cwds                  Suggested cwds (dashboard, home, recent)
 GET    /api/run/files?cwd=&q=         Fuzzy file search inside cwd for the @-file autocomplete
                                        (skips node_modules, .git, dist, build, .next, .cache, coverage, vendor)

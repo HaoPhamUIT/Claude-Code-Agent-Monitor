@@ -57,6 +57,7 @@ const { randomUUID } = require("node:crypto");
 const { broadcast } = require("../websocket");
 const { createLineParser } = require("./stream-json-parser");
 const { ensureAttachmentsRoot } = require("./run-attachments");
+const modelGuard = require("./model-guard");
 
 // Persistence is best-effort and optional — load lazily so unit tests that
 // don't bring up the full db can still exercise the spawner.
@@ -314,44 +315,169 @@ function userEnvelope(text, id) {
  * doesn't accidentally pick up our hook-handler context (and to keep the
  * child's auth entirely from the user's existing OAuth in $HOME).
  */
-function cleanSpawnEnv() {
-  const env = { ...process.env };
+function cleanSpawnEnv(overrides) {
+  const env = { ...process.env, ...(overrides || {}) };
   delete env.CLAUDECODE;
   delete env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST;
   return env;
 }
 
+function envelopeText(envelope) {
+  const content = envelope && envelope.message && envelope.message.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((b) => b && b.type === "text" && typeof b.text === "string")
+    .map((b) => b.text)
+    .join("\n");
+}
+
+function gatewayModelError(envelope) {
+  if (!envelope || envelope.type !== "assistant") return null;
+  const flagged =
+    envelope.is_api_error_message === true ||
+    envelope.isApiErrorMessage === true ||
+    (envelope.message && envelope.message.model === "<synthetic>");
+  if (!flagged) return null;
+  const text = envelopeText(envelope);
+  const status = envelope.api_error_status != null ? envelope.api_error_status : null;
+  if (!modelGuard.isUnavailableError(status, text)) return null;
+  const named =
+    /Model (\S+) price not configured/i.exec(text) ||
+    /access to model (\S+?)[\s(]/i.exec(text) ||
+    /channel for model (\S+)/i.exec(text) ||
+    /selected model \(([^)]+)\)/i.exec(text);
+  return { text, model: named ? named[1] : null };
+}
+
+function isModelSwitchEcho(envelope) {
+  if (envelope.local_command_run && envelope.local_command_run.command === "model") return true;
+  return (
+    envelope.isReplay === true &&
+    /^<local-command-stdout>Set model to /.test(envelopeText(envelope))
+  );
+}
+
+function canRetryOnAnotherModel(handle) {
+  return (
+    modelGuard.enabled() &&
+    handle.mode === "conversation" &&
+    !handle.fallbackUsedThisTurn &&
+    typeof handle.lastUserText === "string" &&
+    handle.lastUserText.trim() &&
+    handle.child &&
+    handle.child.stdin &&
+    handle.child.stdin.writable
+  );
+}
+
+async function retryOnAnotherModel(handle, failure, held, deliver) {
+  const failed = failure.model || handle.effectiveModel;
+  modelGuard.markUnavailable(failed, failure.text);
+  let next = null;
+  try {
+    next = await modelGuard.pickFallback(failed);
+  } catch {
+    next = null;
+  }
+  const stdin = handle.child && handle.child.stdin;
+  if (!next || !stdin || !stdin.writable || handle.status === "killed") {
+    handle.fallback = null;
+    for (const envelope of held) deliver(envelope);
+    return;
+  }
+  const requestId = `ccam-model-${randomUUID()}`;
+  handle.fallback = { stage: "switching", requestId };
+  handle.fallbackUsedThisTurn = true;
+  handle.modelSubstitution = { from: failed, to: next };
+  handle.effectiveModel = next;
+  try {
+    stdin.write(
+      JSON.stringify({
+        type: "control_request",
+        request_id: requestId,
+        request: { subtype: "set_model", model: next },
+      }) + "\n"
+    );
+    stdin.write(userEnvelope(handle.lastUserText));
+  } catch (err) {
+    handle.fallback = null;
+    handle.stderrBuffer += `[model-fallback-error] ${err.message}\n`;
+    for (const envelope of held) deliver(envelope);
+    return;
+  }
+}
+
+function interceptModelFailure(handle, envelope, deliver) {
+  const fb = handle.fallback;
+  if (fb && fb.stage === "held") {
+    fb.held.push(envelope);
+    if (envelope && envelope.type === "result") {
+      handle.fallback = { stage: "resolving" };
+      retryOnAnotherModel(handle, fb.failure, fb.held, deliver);
+    }
+    return true;
+  }
+  if (fb && fb.stage === "switching") {
+    if (envelope && envelope.type === "control_response") {
+      const response = envelope.response || {};
+      if (response.request_id === fb.requestId) return true;
+    }
+    if (envelope && envelope.type === "user" && isModelSwitchEcho(envelope)) {
+      return true;
+    }
+    if (envelope && (envelope.type === "assistant" || envelope.type === "result")) {
+      handle.fallback = null;
+    }
+  }
+  const failure = gatewayModelError(envelope);
+  if (failure && canRetryOnAnotherModel(handle)) {
+    handle.fallback = { stage: "held", failure, held: [envelope] };
+    return true;
+  }
+  return false;
+}
+
 function attachStreamHandlers(handle) {
+  const deliver = (envelope) => {
+    // First parsed envelope means the child is producing output → "running".
+    if (handle.status === "spawning") {
+      handle.status = "running";
+      broadcast("run_status", { id: handle.id, status: "running", at: Date.now() });
+      patchRun({ id: handle.id, status: "running" });
+    }
+    // Capture session_id off the system/init envelope — once we have it the
+    // dashboard can deep-link to /sessions/<id> on completion.
+    if (
+      envelope &&
+      envelope.type === "system" &&
+      envelope.subtype === "init" &&
+      typeof envelope.session_id === "string"
+    ) {
+      const wasNull = !handle.sessionId;
+      handle.sessionId = envelope.session_id;
+      if (wasNull) patchRun({ id: handle.id, sessionId: envelope.session_id });
+    }
+    trackTurn(handle, envelope);
+    handle.envelopeCount += 1;
+    handle.envelopes.push(envelope);
+    // Keep only the most recent N — older entries are still in the disk
+    // transcript at ~/.claude/projects/<encoded-cwd>/<session-id>.jsonl,
+    // visible via the regular /sessions/<id> dashboard view.
+    if (handle.envelopes.length > MAX_ENVELOPES_PER_HANDLE) {
+      handle.envelopes.splice(0, handle.envelopes.length - MAX_ENVELOPES_PER_HANDLE);
+    }
+    broadcast("run_stream", { id: handle.id, envelope });
+  };
   const parser = createLineParser(
     (envelope) => {
-      // First parsed envelope means the child is producing output → "running".
       if (handle.status === "spawning") {
         handle.status = "running";
         broadcast("run_status", { id: handle.id, status: "running", at: Date.now() });
         patchRun({ id: handle.id, status: "running" });
       }
-      // Capture session_id off the system/init envelope — once we have it the
-      // dashboard can deep-link to /sessions/<id> on completion.
-      if (
-        envelope &&
-        envelope.type === "system" &&
-        envelope.subtype === "init" &&
-        typeof envelope.session_id === "string"
-      ) {
-        const wasNull = !handle.sessionId;
-        handle.sessionId = envelope.session_id;
-        if (wasNull) patchRun({ id: handle.id, sessionId: envelope.session_id });
-      }
-      trackTurn(handle, envelope);
-      handle.envelopeCount += 1;
-      handle.envelopes.push(envelope);
-      // Keep only the most recent N — older entries are still in the disk
-      // transcript at ~/.claude/projects/<encoded-cwd>/<session-id>.jsonl,
-      // visible via the regular /sessions/<id> dashboard view.
-      if (handle.envelopes.length > MAX_ENVELOPES_PER_HANDLE) {
-        handle.envelopes.splice(0, handle.envelopes.length - MAX_ENVELOPES_PER_HANDLE);
-      }
-      broadcast("run_stream", { id: handle.id, envelope });
+      if (interceptModelFailure(handle, envelope, deliver)) return;
+      deliver(envelope);
     },
     (err, raw) => {
       handle.stderrBuffer += `[parse-error] ${err.message}: ${raw}\n`;
@@ -429,7 +555,18 @@ function scheduleReap(id) {
  * @returns handle
  */
 function spawnRun(args) {
-  const { prompt, mode, cwd, model, permissionMode, resumeSessionId, effort } = args || {};
+  const {
+    prompt,
+    mode,
+    cwd,
+    model,
+    permissionMode,
+    resumeSessionId,
+    effort,
+    envOverrides,
+    effectiveModel,
+    modelSubstitution,
+  } = args || {};
   if (typeof prompt !== "string") {
     throw makeErr("EBADPROMPT", "prompt is required");
   }
@@ -478,7 +615,7 @@ function spawnRun(args) {
   // cross-spawn handles the Windows `.cmd` shim safely (see the require above);
   // deliberately no `shell` option, so argv is never parsed by cmd.exe.
   const child = spawn("claude", argv, {
-    env: cleanSpawnEnv(),
+    env: cleanSpawnEnv(envOverrides),
     cwd: cwd || process.cwd(),
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
@@ -491,6 +628,11 @@ function spawnRun(args) {
     mode,
     cwd: cwd || process.cwd(),
     model: model || null,
+    effectiveModel: effectiveModel || model || null,
+    modelSubstitution: modelSubstitution || null,
+    lastUserText: prompt,
+    fallbackUsedThisTurn: false,
+    fallback: null,
     permissionMode: permissionMode || "acceptEdits",
     effort: effort || null,
     prompt,
@@ -574,6 +716,8 @@ function sendInput(id, text) {
   }
   const messageId = randomUUID();
   handle.child.stdin.write(userEnvelope(text, messageId));
+  handle.lastUserText = text;
+  handle.fallbackUsedThisTurn = false;
   handle.turnState = "working";
   handle.turnOpen = true;
   recordOutcome(handle);
@@ -650,6 +794,7 @@ function publicHandle(handle, opts = {}) {
     mode: handle.mode,
     cwd: handle.cwd,
     model: handle.model,
+    modelSubstitution: handle.modelSubstitution || null,
     permissionMode: handle.permissionMode,
     effort: handle.effort || null,
     prompt: handle.prompt,
@@ -703,6 +848,11 @@ function __injectChildForTest({ child, mode = "conversation", prompt = "test" })
     mode,
     cwd: process.cwd(),
     model: null,
+    effectiveModel: null,
+    modelSubstitution: null,
+    lastUserText: prompt,
+    fallbackUsedThisTurn: false,
+    fallback: null,
     permissionMode: "acceptEdits",
     effort: null,
     prompt,

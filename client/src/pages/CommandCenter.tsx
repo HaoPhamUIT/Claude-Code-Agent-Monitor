@@ -223,7 +223,16 @@ export function CommandCenter() {
       .catch(() => undefined);
     api.run
       .models("claude")
-      .then((r) => setModels(r.items))
+      .then((r) => {
+        setModels(r.items);
+        if (r.source === "gateway-verified") {
+          setModel((current) => {
+            if (!current || r.items.some((item) => item.id === current)) return current;
+            writeLocal(MODEL_KEY, "");
+            return "";
+          });
+        }
+      })
       .catch(() => undefined);
     api.run
       .binary("claude")

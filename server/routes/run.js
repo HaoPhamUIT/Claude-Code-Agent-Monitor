@@ -28,6 +28,7 @@ const { Router } = require("express");
 const fs = require("node:fs");
 const path = require("node:path");
 const claudeRuns = require("../lib/run-spawner");
+const modelGuard = require("../lib/model-guard");
 const codexRuns = require("../lib/codex-run-spawner");
 const { startCodexAppServer } = require("../lib/codex-app-server");
 // Loopback-Origin guard, shared with the other routes that start processes.
@@ -370,6 +371,14 @@ router.get("/models", async (req, res) => {
   // Do not infer availability from old transcript model strings: those can be
   // stale, unavailable to this account, or difficult to understand. Mirror
   // the CLI's stable chooser and leave uncommon/legacy IDs to Custom model.
+  if (modelGuard.enabled()) {
+    return res.json({
+      provider,
+      dynamic: true,
+      source: "gateway-verified",
+      items: await modelGuard.catalog(),
+    });
+  }
   return res.json({
     provider,
     dynamic: false,
@@ -378,7 +387,7 @@ router.get("/models", async (req, res) => {
   });
 });
 
-router.post("/", (req, res) => {
+router.post("/", async (req, res) => {
   const body = req.body || {};
   const provider = providerOf(body.provider);
   const prompt = typeof body.prompt === "string" ? body.prompt : "";
@@ -423,11 +432,16 @@ router.post("/", (req, res) => {
       );
       throw err;
     }
+    const guard =
+      provider === "claude" && modelGuard.enabled() ? await modelGuard.prepareSpawn(model) : null;
     const handle = spawnerFor(provider).spawnRun({
       prompt,
       mode,
       cwd,
-      model,
+      model: guard ? guard.model : model,
+      envOverrides: guard ? guard.env : null,
+      effectiveModel: guard ? guard.effectiveModel : null,
+      modelSubstitution: guard ? guard.substituted : null,
       permissionMode,
       resumeSessionId,
       effort,

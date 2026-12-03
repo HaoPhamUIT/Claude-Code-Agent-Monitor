@@ -483,15 +483,21 @@ function textOf(content: unknown): string {
     .join("\n");
 }
 
+const MODEL_SWITCH_ECHO =
+  /^(?:<local-command-stdout>Set model to |<command-name>\/model<\/command-name>|<local-command-caveat>)/;
+
 /**
  * Fold a Claude run's stream into chat items: your messages, the agent's replies, and each run of
  * consecutive tool calls as one group. Tool results, thinking, system and result envelopes are
- * left out; the full detail stays on the session page.
+ * left out; the full detail stays on the session page. A gateway API error that a later reply
+ * recovered from, the model-switch echo and the resent prompt that recovery leaves behind are
+ * left out too.
  *
  * @param envelopes - Envelopes as the Run page merges them (streaming deltas already folded in).
  */
 export function chatItems(envelopes: readonly unknown[]): ChatItem[] {
   const out: ChatItem[] = [];
+  const apiErrors = new Set<ChatItem>();
   const pushTool = (call: ToolCall) => {
     const last = out[out.length - 1];
     if (last?.kind === "tools") last.calls.push(call);
@@ -501,25 +507,41 @@ export function chatItems(envelopes: readonly unknown[]): ChatItem[] {
     if (!raw || typeof raw !== "object") continue;
     const env = raw as {
       type?: unknown;
+      is_api_error_message?: unknown;
+      isApiErrorMessage?: unknown;
       message?: { content?: unknown; _streaming?: unknown };
     };
     if (env.type === "user") {
       const text = textOf(env.message?.content).trim();
-      if (text) out.push({ kind: "user", text });
+      if (text && !MODEL_SWITCH_ECHO.test(text)) out.push({ kind: "user", text });
       continue;
     }
     if (env.type !== "assistant") continue;
+    const apiError = env.is_api_error_message === true || env.isApiErrorMessage === true;
     // The Run page's stream merger marks a message still being typed with `_streaming`.
     const streaming = env.message?._streaming === true;
     for (const block of blocksOf(env.message?.content)) {
       if (block.type === "tool_use" && typeof block.name === "string") {
         pushTool({ name: block.name, detail: toolDetail(block.input) });
       } else if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
-        out.push({ kind: "assistant", text: block.text, streaming });
+        const item: ChatItem = { kind: "assistant", text: block.text, streaming };
+        if (apiError) apiErrors.add(item);
+        out.push(item);
       }
     }
   }
-  return out;
+  if (apiErrors.size === 0) return out;
+  const kept = out.filter((item, index) => {
+    if (!apiErrors.has(item)) return true;
+    return !out
+      .slice(index + 1)
+      .some((later) => later.kind === "assistant" && !apiErrors.has(later));
+  });
+  if (kept.length === out.length) return kept;
+  return kept.filter((item, index) => {
+    const prev = kept[index - 1];
+    return !(item.kind === "user" && prev?.kind === "user" && prev.text === item.text);
+  });
 }
 
 /**

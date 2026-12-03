@@ -613,7 +613,11 @@ export function transcriptToEnvelopes(messages: TranscriptMessage[]): Envelope[]
     const content = m.content.map(mapBlock).filter((x): x is ContentBlock => x !== null);
     if (content.length === 0) continue;
     if (m.type === "assistant") {
-      out.push({ type: "assistant", message: { content, usage: m.usage } });
+      out.push({
+        type: "assistant",
+        message: { content, usage: m.usage },
+        ...(m.api_error ? { is_api_error_message: true } : {}),
+      } as Envelope);
     } else {
       out.push({ type: "user", message: { content } });
     }
