@@ -115,6 +115,7 @@
     "needsYou": "Necesita tu respuesta",
     "working": "Trabajando",
     "started": "iniciado {{ago}}",
+    "modelSwitched": "se ejecuta con {{to}}: la pasarela rechazó {{from}}",
     "stop": "Detener",
     "stopping": "Deteniendo…",
     "finish": "Terminar",

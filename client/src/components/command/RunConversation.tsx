@@ -90,10 +90,12 @@ export function RunConversation(props: RunConversationProps) {
   const live = item.status === "spawning" || item.status === "running";
   const canReply = (live && item.mode === "conversation") || (!live && item.sessionId !== null);
   const trust = trustFromPermission(item.permissionMode);
+  const switched = item.handle?.modelSubstitution ?? null;
   const meta = [
     pathBasename(item.cwd) ?? item.cwd,
     trust ? t(`trust.${trust}`) : null,
     t("conversation.started", { ago: timeAgo(new Date(item.startedAt).toISOString()) }),
+    switched ? t("conversation.modelSwitched", { from: switched.from, to: switched.to }) : null,
   ].filter(Boolean);
 
   let badge: { label: string; tone: string };

@@ -115,6 +115,7 @@
     "needsYou": "Needs your reply",
     "working": "Working",
     "started": "started {{ago}}",
+    "modelSwitched": "running on {{to}}: the gateway refused {{from}}",
     "stop": "Stop",
     "stopping": "Stopping…",
     "finish": "Finish",

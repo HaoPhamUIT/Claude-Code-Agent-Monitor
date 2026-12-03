@@ -115,6 +115,7 @@
     "needsYou": "需要你回复",
     "working": "进行中",
     "started": "开始于{{ago}}",
+    "modelSwitched": "正在使用 {{to}}：网关拒绝了 {{from}}",
     "stop": "停止",
     "stopping": "正在停止…",
     "finish": "结束",

@@ -3695,6 +3695,8 @@ export interface RunHandle {
   cwd: string;
   /** Model passed to the CLI, or null when the CLI default applies. */
   model: string | null;
+  /** Set when the model guard moved the run off a model the gateway refused. */
+  modelSubstitution?: { from: string; to: string } | null;
   /** Effective Claude permission mode or Codex approval policy. */
   permissionMode: PermissionMode | CodexApprovalPolicy;
   /** Effective Codex sandbox mode; null or absent for Claude runs. */

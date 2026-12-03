@@ -334,6 +334,7 @@ function envelopeText(envelope) {
 
 function gatewayModelError(envelope) {
   if (!envelope || envelope.type !== "assistant") return null;
+  if (envelope.parent_tool_use_id) return null;
   const flagged =
     envelope.is_api_error_message === true ||
     envelope.isApiErrorMessage === true ||
@@ -363,6 +364,7 @@ function canRetryOnAnotherModel(handle) {
     modelGuard.enabled() &&
     handle.mode === "conversation" &&
     !handle.fallbackUsedThisTurn &&
+    !handle.turnHasOutput &&
     typeof handle.lastUserText === "string" &&
     handle.lastUserText.trim() &&
     handle.child &&
@@ -408,6 +410,26 @@ async function retryOnAnotherModel(handle, failure, held, deliver) {
   }
 }
 
+function noteTurnOutput(handle, envelope) {
+  if (!envelope) return;
+  if (envelope.type === "assistant" && !gatewayModelError(envelope)) {
+    handle.turnHasOutput = true;
+  } else if (
+    envelope.type === "user" &&
+    Array.isArray(envelope.message && envelope.message.content)
+  ) {
+    if (envelope.message.content.some((b) => b && b.type === "tool_result"))
+      handle.turnHasOutput = true;
+  }
+}
+
+function releaseHeld(handle, deliver) {
+  const fb = handle.fallback;
+  if (!fb || fb.stage !== "held") return;
+  handle.fallback = null;
+  for (const envelope of fb.held) deliver(envelope);
+}
+
 function interceptModelFailure(handle, envelope, deliver) {
   const fb = handle.fallback;
   if (fb && fb.stage === "held") {
@@ -440,6 +462,7 @@ function interceptModelFailure(handle, envelope, deliver) {
 
 function attachStreamHandlers(handle) {
   const deliver = (envelope) => {
+    noteTurnOutput(handle, envelope);
     // First parsed envelope means the child is producing output → "running".
     if (handle.status === "spawning") {
       handle.status = "running";
@@ -507,6 +530,7 @@ function attachStreamHandlers(handle) {
   });
   handle.child.on("exit", (code, signal) => {
     parser.flush();
+    releaseHeld(handle, deliver);
     if (handle.status === "killed") {
       // already broadcast — patchRun already happened in stop()
     } else {
@@ -632,6 +656,7 @@ function spawnRun(args) {
     modelSubstitution: modelSubstitution || null,
     lastUserText: prompt,
     fallbackUsedThisTurn: false,
+    turnHasOutput: false,
     fallback: null,
     permissionMode: permissionMode || "acceptEdits",
     effort: effort || null,
@@ -718,6 +743,7 @@ function sendInput(id, text) {
   handle.child.stdin.write(userEnvelope(text, messageId));
   handle.lastUserText = text;
   handle.fallbackUsedThisTurn = false;
+  handle.turnHasOutput = false;
   handle.turnState = "working";
   handle.turnOpen = true;
   recordOutcome(handle);
@@ -852,6 +878,7 @@ function __injectChildForTest({ child, mode = "conversation", prompt = "test" })
     modelSubstitution: null,
     lastUserText: prompt,
     fallbackUsedThisTurn: false,
+    turnHasOutput: false,
     fallback: null,
     permissionMode: "acceptEdits",
     effort: null,

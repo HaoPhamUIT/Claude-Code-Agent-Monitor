@@ -115,6 +115,7 @@
     "needsYou": "Cần bạn trả lời",
     "working": "Đang làm",
     "started": "bắt đầu {{ago}}",
+    "modelSwitched": "đang chạy bằng {{to}}: gateway từ chối {{from}}",
     "stop": "Dừng",
     "stopping": "Đang dừng…",
     "finish": "Kết thúc",

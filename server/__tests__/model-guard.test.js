@@ -332,4 +332,75 @@ describe("model-guard", () => {
       ["assistant", "result"]
     );
   });
+  function sonnetError(extra = {}) {
+    return (
+      JSON.stringify({
+        type: "assistant",
+        is_api_error_message: true,
+        ...extra,
+        message: {
+          model: "<synthetic>",
+          content: [
+            {
+              type: "text",
+              text: "API Error: 400 Model anthropic/claude-sonnet-5.5 price not configured.",
+            },
+          ],
+        },
+      }) + "\n"
+    );
+  }
+
+  it("does not rerun a turn that already produced output", async () => {
+    setGatewayEnv();
+    guard.__setFetch(gateway(new Set(["anthropic/claude-sonnet-5.5"]), calls));
+    const child = makeFakeChild();
+    const written = [];
+    child.stdin.on("data", (d) => written.push(d.toString()));
+    const handle = runs.__injectChildForTest({ child, mode: "conversation", prompt: "fix it" });
+    child.stdout.write(
+      `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"rm -rf build"}}]}}\n`
+    );
+    child.stdout.write(
+      `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}\n`
+    );
+    child.stdout.write(sonnetError());
+    child.stdout.write(`{"type":"result","is_error":true}\n`);
+    for (let i = 0; i < 20; i++) await tick();
+    const run = runs.getRun(handle.id, { includeEnvelopes: true });
+    assert.deepEqual(
+      run.envelopes.map((e) => e.type),
+      ["assistant", "user", "assistant", "result"]
+    );
+    assert.equal(written.length, 0);
+  });
+
+  it("leaves a subagent's gateway error to the subagent", async () => {
+    setGatewayEnv();
+    guard.__setFetch(gateway(new Set(["anthropic/claude-sonnet-5.5"]), calls));
+    const child = makeFakeChild();
+    const handle = runs.__injectChildForTest({ child, mode: "conversation", prompt: "hi" });
+    child.stdout.write(sonnetError({ parent_tool_use_id: "toolu_1" }));
+    await tick();
+    const run = runs.getRun(handle.id, { includeEnvelopes: true });
+    assert.equal(run.envelopes.length, 1);
+    assert.equal(run.envelopes[0].parent_tool_use_id, "toolu_1");
+  });
+
+  it("shows a held error when the process exits before the turn ends", async () => {
+    setGatewayEnv();
+    guard.__setFetch(gateway(new Set(["anthropic/claude-sonnet-5.5"]), calls));
+    const child = makeFakeChild();
+    const handle = runs.__injectChildForTest({ child, mode: "conversation", prompt: "hi" });
+    child.stdout.write(sonnetError());
+    await tick();
+    assert.equal(runs.getRun(handle.id, { includeEnvelopes: true }).envelopes.length, 0);
+    child.emit("exit", 1, null);
+    const run = runs.getRun(handle.id, { includeEnvelopes: true });
+    assert.deepEqual(
+      run.envelopes.map((e) => e.type),
+      ["assistant"]
+    );
+    assert.equal(run.status, "error");
+  });
 });

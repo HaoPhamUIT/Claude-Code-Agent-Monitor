@@ -115,6 +115,7 @@
     "needsYou": "답변 필요",
     "working": "작업 중",
     "started": "{{ago}} 시작",
+    "modelSwitched": "{{to}}(으)로 실행 중: gateway가 {{from}}을(를) 거부함",
     "stop": "중지",
     "stopping": "중지하는 중…",
     "finish": "끝내기",

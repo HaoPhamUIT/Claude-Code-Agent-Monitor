@@ -110,6 +110,16 @@ const schemas = {
         description: "Model alias/id passed via `--model`, or null to inherit the user's default.",
         example: "claude-opus-4-8",
       },
+      modelSubstitution: {
+        type: "object",
+        nullable: true,
+        description:
+          "Set when the model guard (`CCAM_MODEL_GUARD=1`) moved the run off a model the gateway refused, at spawn or mid-conversation.",
+        properties: {
+          from: { type: "string", example: "anthropic/claude-sonnet-5.5" },
+          to: { type: "string", example: "anthropic/claude-haiku-5.5" },
+        },
+      },
       permissionMode: {
         type: "string",
         description:
@@ -685,9 +695,15 @@ const schemas = {
       provider: { $ref: "#/components/schemas/RunProvider" },
       dynamic: {
         type: "boolean",
-        description: "True for Codex's signed-in live app-server catalog.",
+        description:
+          "True for Codex's signed-in live app-server catalog and for the gateway-verified Claude list.",
       },
-      source: { type: "string", example: "codex-app-server" },
+      source: {
+        type: "string",
+        description:
+          "`codex-app-server`, `claude-cli-curated-aliases`, or `gateway-verified` (Claude models the gateway answered for, when `CCAM_MODEL_GUARD=1`).",
+        example: "codex-app-server",
+      },
       items: {
         type: "array",
         items: {
