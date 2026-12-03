@@ -78,6 +78,7 @@ describe("model_pricing seed — models that had no rule or a stale rate", () =>
     ["claude-opus-4-5%", 5, 25, 0.5, 6.25, 10],
     ["claude-sonnet-5-5%", 2, 10, 0.2, 2.5, 4],
     ["claude-sonnet-5%", 2, 10, 0.2, 2.5, 4],
+    ["claude-haiku-5-5%", 0.1, 0.5, 0.01, 0.125, 0.2],
   ];
 
   for (const [pattern, input, output, cacheRead, cacheWrite, cacheWrite1h] of EXPECTED) {
@@ -144,6 +145,8 @@ describe("model_pricing seed — models that had no rule or a stale rate", () =>
       ["claude-sonnet-5-5", "claude-sonnet-5-5%", 0.2],
       ["claude-sonnet-5-5[1m]", "claude-sonnet-5-5%", 0.2],
       ["claude-sonnet-5", "claude-sonnet-5%", 0.2],
+      ["claude-haiku-5-5", "claude-haiku-5-5%", 0.01],
+      ["claude-haiku-5-5[1m]", "claude-haiku-5-5%", 0.01],
     ]) {
       const row = stmts.matchPricing.get(model);
       assert.ok(row, `${model} must match a pricing rule`);
@@ -168,6 +171,7 @@ describe("model_pricing seed — models that had no rule or a stale rate", () =>
       "claude-opus-4-5",
       "claude-sonnet-5-5",
       "claude-sonnet-5",
+      "claude-haiku-5-5",
       "claude-haiku-4-5",
     ].filter(
       (model) =>
