@@ -80,7 +80,7 @@ CMD ["node", "server/index.js"]
 # Build this target only when the Run page must launch Claude Code or Codex
 # inside the container. Pin both CLIs at build time for reproducible releases.
 FROM runtime AS agent-runtime
-ARG CLAUDE_CODE_VERSION=2.1.222
+ARG CLAUDE_CODE_VERSION=2.1.337
 ARG CODEX_VERSION=0.146.0
 
 USER root
